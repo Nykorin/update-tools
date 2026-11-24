@@ -16,8 +16,11 @@ make_usage() {
     cat <<EOF
 Usage: $MAKE_CMD -m TYPE [OPTIONS] LINK [NAME]
        $MAKE_CMD -m TYPE -u LINK [OPTIONS] [NAME]
+       $MAKE_CMD [-m TYPE]          (guided, on a terminal with fzf)
 Write a cfg for a new AppImage, Archipelago world or ISO, read from LINK. The
-next update-tools run installs it.
+next update-tools run installs it. Without LINK, on a terminal with fzf, it
+asks for each part instead (the kind too, unless -m gives it), lets you pick a
+release's file and an ISO's folder, and shows the cfg before writing it.
 
 LINK: a GitHub or GitLab project, or one of its release assets (to choose
       between several); any other URL is a fixed download (static).
@@ -25,6 +28,7 @@ NAME: the cfg's name (default: from the repo or the file name).
 
 Options:
   -m, --mode TYPE   app (appimages), apw (apworlds) or iso (isos); required
+                    with LINK
   -u, --url LINK    the link, instead of as the first argument
   -l, --latest      the latest stable release (the default; GitHub)
   -p, --prerelease  the newest release, pre-releases included (GitHub)
@@ -109,6 +113,10 @@ choose_asset() {
         exit 1
     fi
     names=("${keep[@]}")
+    if (( ${#names[@]} > 1 )) && (( MAKE_TUI )); then
+        make_tui_asset "${names[@]}"
+        return 0
+    fi
     if (( ${#names[@]} > 1 )); then
         printf '%s: release %s has several assets; pass the link of the one you want:\n' "$MAKE_CMD" "$tag" >&2
         printf '  %s\n' "${names[@]}" >&2
@@ -216,7 +224,8 @@ from_static() {
 # covers a redirect (Garuda: latest.iso.sha256); the glob, which needs a
 # server listing, goes last (Fedora's Fedora-KDE-…-CHECKSUM).
 find_checksum() {
-    local c given="${url:-}"
+    # the misses are expected: not in the session log either
+    local c given="${url:-}" RUN_LOG=""
     given="${given%%\?*}"; given="${given##*/}"
     for c in '{iso}.sha256' '{iso}.sha256sum' '{iso}.sha512' '{iso}.sha512sum' \
              '{iso}-CHECKSUM' '{iso}.CHECKSUM' ${given:+"$given.sha256"} \
@@ -229,6 +238,125 @@ find_checksum() {
         fi
     done
     checksum=""
+}
+
+# --- The guided version: update-tools make with no link, on a terminal with
+# fzf (menu_available). It asks for what the flags would give (the kind, the
+# link, stable or pre-releases), then for what make otherwise guesses or gives
+# up on: the file when a release has several, the cfg's name, an ISO's folder
+# and checksum file. Then it shows the cfg and asks before writing it. These
+# set make_cfg's locals (bash's dynamic scope).
+MAKE_TUI=0
+
+# One choice from fzf: lines are VALUE<tab>TEXT; prints VALUE, nothing on Esc.
+make_tui_pick() {
+    local header="$1"; shift
+    printf '%s\n' "$@" | menu_fzf --no-multi --header="$header" | cut -f1
+}
+
+# Nothing was written: the user stopped. Not an error.
+make_tui_quit() { echo "nothing written" >&2; exit 0; }
+
+# The kind: every one whose folder is there; the rest are named in the header.
+make_tui_kind() {
+    local m d unavailable=""
+    local -a lines=()
+    for m in app apw iso; do
+        ITEM_TYPE="$m"; item_settings
+        d="${ROOT_ARG:-$DEFAULT_DIR}"
+        if [[ -z "$d" ]]; then
+            unavailable+=$'\n'"  $ITEM_TITLE: no $DIR_KEY in $(tilde "$SETTINGS_FILE")"
+        elif [[ ! -d "$d" ]]; then
+            unavailable+=$'\n'"  $ITEM_TITLE: $(tilde "$d") not found.${NOT_FOUND_HINT:+ $NOT_FOUND_HINT}"
+        else
+            lines+=("$(printf '%s\t%-20s %s' "$m" "$ITEM_TITLE" "$(tilde "$d")")")
+        fi
+    done
+    (( ${#lines[@]} )) || make_die "no folder to add an item to:$unavailable"
+    type_arg=$(make_tui_pick "Add an item: what kind?  (Enter: choose, Esc: quit)${unavailable:+$'\n'Not available:$unavailable}" "${lines[@]}")
+    [[ -n "$type_arg" ]] || make_tui_quit
+}
+
+# The link, and for GitHub whether pre-releases count.
+make_tui_link() {
+    echo "A GitHub or GitLab project (or one of its release files), or any download link:" >&2
+    read -r -e -p "Link: " link || make_tui_quit
+    link="${link#"${link%%[![:space:]]*}"}"; link="${link%"${link##*[![:space:]]}"}"
+    [[ -n "$link" ]] || make_tui_quit
+    if [[ -z "$prerelease" && "$link" == *github.com/* ]]; then
+        prerelease=$(make_tui_pick "Which releases?  (Enter: choose, Esc: quit)" \
+            $'false\tthe latest stable release (the default)' \
+            $'true\tthe newest release, pre-releases included')
+        [[ -n "$prerelease" ]] || make_tui_quit
+    fi
+}
+
+# A release with several files that could be it: pick one (choose_asset).
+make_tui_asset() {
+    local a
+    local -a lines=()
+    for a in "$@"; do lines+=("$a"$'\t'"$a"); done
+    asset=$(make_tui_pick "Release $tag has several files: which one?  (Enter: choose, Esc: quit)" "${lines[@]}")
+    [[ -n "$asset" ]] || make_tui_quit
+}
+
+# The cfg's name, offered for editing; asked again while it's taken.
+make_tui_name() {
+    while :; do
+        read -r -e -i "$default_name" -p "Name for the cfg: " name || make_tui_quit
+        [[ -n "$name" ]] || make_tui_quit
+        if [[ "$name" == */* || "$name" == .* ]]; then
+            echo "  a name, without / and not starting with a dot" >&2
+        elif [[ -e "$CFG_DIR/$name.json" ]]; then
+            echo "  $(tilde "$CFG_DIR/$name.json") already exists" >&2
+        else
+            return 0
+        fi
+        default_name="$name"
+    done
+}
+
+# An ISO's folder: one already on the drive, or a new one (relative to the
+# root, made when the ISO is first downloaded).
+make_tui_folder() {
+    local f
+    local -a lines=($'+\t+ a new folder')
+    while IFS= read -r -d '' f; do
+        lines+=("$f"$'\t'"$f")
+    done < <(find "$dir" -mindepth 1 -maxdepth 4 -type d \( -name '.*' -prune -o -printf '%P\0' \) 2>/dev/null | sort -z)
+    folder=$(make_tui_pick "Which folder holds this ISO?  (Enter: choose, Esc: quit)"$'\n'"Folders under $(tilde "$dir")" "${lines[@]}")
+    [[ -n "$folder" ]] || make_tui_quit
+    [[ "$folder" == + ]] || return 0
+    while :; do
+        read -r -e -i "$name" -p "New folder, under $(tilde "$dir")/: " folder || make_tui_quit
+        folder="${folder%/}"
+        [[ -n "$folder" ]] || make_tui_quit
+        # the updater's own rules for "folder"
+        if [[ "$folder" == /* || "/$folder/" == */../* ]]; then
+            echo "  a folder under $(tilde "$dir"), without .." >&2
+        else
+            return 0
+        fi
+    done
+}
+
+# An ISO's checksum file, when none of the usual names was found: asked for,
+# and tried with the ISO lookup itself; empty leaves it to be added by hand.
+make_tui_checksum() {
+    local c
+    while [[ -z "$checksum" ]]; do
+        echo "No checksum file found next to the ISO. A name or glob next to it, or a URL ({iso} is the ISO's name):" >&2
+        read -r -e -p "Checksum file (empty: add it later): " c || make_tui_quit
+        [[ -n "$c" ]] || return 0
+        checksum="$c"
+        # a miss is reported below, not logged
+        if RUN_LOG="" item_prepare_check >/dev/null 2>&1; then
+            debug "checksum file: $sum_url"
+        else
+            echo "  $asset_name isn't listed in $c (or it couldn't be fetched)" >&2
+            checksum=""
+        fi
+    done
 }
 
 make_cfg() {
@@ -266,6 +394,13 @@ make_cfg() {
         esac
         shift
     done
+    # no link: the guided version on a terminal with fzf (it asks for the
+    # kind unless -m gave it); otherwise the help, or what's missing
+    if (( ${#args[@]} == 0 )) && [[ -z "$link" ]] && menu_available; then
+        MAKE_TUI=1
+        [[ -n "$type_arg" ]] || make_tui_kind
+        make_tui_link
+    fi
     (( ${#args[@]} )) || [[ -n "$type_arg$link" ]] || { make_usage | paint_text; exit 0; }
     [[ -n "$type_arg" ]] || make_bad "need -m TYPE"
     if [[ -z "$link" ]]; then
@@ -308,7 +443,11 @@ make_cfg() {
     # only GitHub marks pre-releases
     [[ "$manager" != github && "$prerelease" == true ]] && say "⚠ -p only applies to GitHub releases, ignored"
 
-    name="${name_arg:-$default_name}"
+    if (( MAKE_TUI )); then
+        make_tui_name
+    else
+        name="${name_arg:-$default_name}"
+    fi
     [[ -n "$name" && "$name" != */* ]] || make_die "can't make a cfg name from the link; pass NAME"
     cfg="$CFG_DIR/$name.json"
     [[ -e "$cfg" ]] && make_die "${cfg/#"$HOME"/\~} already exists"
@@ -323,8 +462,13 @@ make_cfg() {
 
     if [[ "$ITEM_TYPE" == iso ]]; then
         find_checksum
+        (( MAKE_TUI )) && make_tui_checksum
         [[ -n "$checksum" ]] || say "⚠ $name: no checksum file found next to the ISO; add \"checksum\" by hand (required)"
-        folder="$name"
+        if (( MAKE_TUI )); then
+            make_tui_folder
+        else
+            folder="$name"
+        fi
         pairs+=("folder=$folder")
     fi
     pairs+=("manager=$manager")
@@ -350,15 +494,26 @@ make_cfg() {
     done
 
     # the link as the comment, then the keys in the order above
-    mkdir -p "$CFG_DIR"
-    local pair
+    local pair json answer
     local -a kv=()
     for pair in "${pairs[@]}"; do kv+=("${pair%%=*}" "${pair#*=}"); done
-    jq -n --indent 2 --arg link "$link" '($ARGS.positional) as $a
+    json=$(jq -n --indent 2 --arg link "$link" '($ARGS.positional) as $a
         | {comment: $link} + ([range(0; $a | length; 2) as $i | {($a[$i]): $a[$i + 1]}] | add)' \
-        --args "${kv[@]}" > "$cfg" || make_die "could not write ${cfg/#"$HOME"/\~}"
-    say "✓ wrote ${cfg/#"$HOME"/\~} (${tag:+$tag: }$asset_name):"
-    sed 's/^/    /' "$cfg"
-    [[ "$ITEM_TYPE" == iso ]] && say "  \"folder\": \"$folder\" is a guess: set it to the ISO's folder under ${dir/#"$HOME"/\~}"
+        --args "${kv[@]}") || make_die "could not build the cfg"
+    if (( MAKE_TUI )); then
+        # the question before writing, so not in the session log
+        printf '%s\n    %s\n' "${cfg/#"$HOME"/\~} (${tag:+$tag: }$asset_name):" "${json//$'\n'/$'\n'    }"
+        read -r -p "Write it? [Y/n] " answer || make_tui_quit
+        [[ -z "$answer" || "${answer,,}" == y || "${answer,,}" == yes ]] || make_tui_quit
+    fi
+    mkdir -p "$CFG_DIR"
+    printf '%s\n' "$json" > "$cfg" || make_die "could not write ${cfg/#"$HOME"/\~}"
+    if (( MAKE_TUI )); then
+        say "✓ wrote ${cfg/#"$HOME"/\~}"
+    else
+        say "✓ wrote ${cfg/#"$HOME"/\~} (${tag:+$tag: }$asset_name):"
+        sed 's/^/    /' "$cfg"
+        [[ "$ITEM_TYPE" == iso ]] && say "  \"folder\": \"$folder\" is a guess: set it to the ISO's folder under ${dir/#"$HOME"/\~}"
+    fi
     say "  $ITEM_CMD -c shows the install; a run without -c does it"
 }

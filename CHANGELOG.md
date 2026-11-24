@@ -9,6 +9,7 @@ Each bullet starts with the file it touches. "both updaters" means `update-appim
 ## [2026-11-24]
 
 ### Added
+- **lib/make.sh:** `update-tools make` without a link, on a terminal with fzf, asks for each part: the kind (unless `-m` gives it), the link, and for GitHub stable or pre-releases; then where the flag form guesses or stops, it asks instead: which file when a release has several, the cfg's name (pre-filled, asked again while taken), and for ISOs the checksum file when none of the usual names is found (each answer is tried) and the folder (one already on the drive, or a new one). It shows the cfg and asks before writing it; Esc or an empty answer writes nothing. With a link, or without a terminal or fzf, `make` works as before. Not yet in the Windows port *(Claude, directed by user)*
 - **lib/appimages.sh, lib/cli.sh, lib/main.sh, README.md:** `update-tools -u` without a name (nothing after it, or another option) opens a list of the installed AppImages in fzf, with each one's file and size; Tab marks several, Enter uninstalls them, Esc quits. It needs a terminal and fzf; without them it says so and exits 1 *(Claude, directed by user)*
 - **lib/appimages.sh, lib/cli.sh, lib/main.sh, README.md:** `update-tools -u NAME` (`--uninstall`, repeatable, implies `-m app`) uninstalls an AppImage by its cfg name: the AppImage, its desktop entry, its icon in `.update-tools/icons/` (kept when another desktop entry names the same icon), `db/NAME.desktop`, and the cfg, removed last so an interrupted uninstall can be run again. On a terminal it lists the files and asks first; `-c` only lists them. A name without a cfg is reported and the run exits 1 *(Claude, directed by user)*
 - **lib/appimages.sh, lib/main.sh, lib/run.sh, README.md:** After a run that wrote or removed a desktop entry, `update-desktop-database ~/.local/share/applications` refreshes the desktop database once, through a new `mode_finish` hook (also called from the EXIT trap after a Ctrl+C). Without the command (desktop-file-utils) the run warns and goes on *(Claude, directed by user)*
@@ -28,6 +29,7 @@ Each bullet starts with the file it touches. "both updaters" means `update-appim
 - **make-update-cfg:** The separate command; `update-tools make` replaces it. The Windows port keeps `make-update-cfg.ps1` *(Claude, directed by user)*
 
 ### Fixed
+- **lib/make.sh:** `make` for an ISO wrote every checksum file name it tried and didn't find into the session log (`could not fetch checksum file …`, up to 17 lines); those lookups are expected to miss and are no longer logged *(Claude)*
 - **lib/make.sh, lib/main.sh:** `update-tools make -h` and a `make` usage error wrote a session log; like `update-tools -h`, they leave none now *(Claude)*
 
 ## [2026-11-11]
