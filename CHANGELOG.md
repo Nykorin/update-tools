@@ -9,6 +9,7 @@ Each bullet starts with the file it touches. "both updaters" means `update-appim
 ## [2026-12-03]
 
 ### Added
+- **tests/:** Tests for names with escapes: static, ISO, dirlist and `url_file_name` *(Claude)*
 - **CONTRIBUTING.md:** How to contribute: tests, code style, output, safety rules, changelog, Windows port *(Claude, directed by user)*
 - **tests/:** A test suite, `tests/run-tests`: 85 offline tests, each in its own sandbox *(Claude, directed by user)*
 - **lib/managers.sh, lib/net.sh:** A `forgejo` manager for Forgejo and Gitea projects (Codeberg, `git.es-de.org`) *(Claude, directed by user)*
@@ -33,6 +34,7 @@ Each bullet starts with the file it touches. "both updaters" means `update-appim
 - **lib/net.sh:** Folded into `common-manager.sh` (only the curl timeouts were left) *(Claude, directed by user)*
 
 ### Fixed
+- **lib/managers/:** URL escapes stayed in installed names (`My%20App`); ISOs with them were skipped *(Claude)*
 - **tests/test-cli.sh:** `test_help` couldn't tell `-h make` from the overview *(Claude)*
 - **tests/test-isos.sh:** `test_iso_needs_a_checksum` checks the exact message *(Claude)*
 - **tests/test-managers.sh:** A stale comment about a draft release *(Claude)*

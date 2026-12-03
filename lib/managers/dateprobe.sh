@@ -36,6 +36,6 @@ dateprobe_resolve() {
         say "⚠ ${PROGRESS_LABEL:-}: no ${url##*/} found in the last ${probe_days:-90} days, skipping"
         return 1
     fi
-    asset_name="${asset_url##*/}"
+    asset_name=$(url_file_name "$asset_url")
     latest_tag="$asset_name"
 }

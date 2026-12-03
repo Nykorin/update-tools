@@ -97,11 +97,11 @@ dirlist_resolve() {
         return 1
     fi
     asset_url="$found"
-    asset_name="${asset_url##*/}"
+    asset_name=$(url_file_name "$asset_url")
     # never offer an older build than the installed one (the newest
     # folder 404s while a mirror syncs, say), ranked by the URL's glob
     if [[ -n "${installed_file:-}" && "$asset_name" != "$installed_file" ]] &&
-       [[ $(printf '%s\n' "$asset_name" "$installed_file" | sort_newest "${url##*/}" | head -n 1) == "$installed_file" ]]; then
+       [[ $(printf '%s\n' "$asset_name" "$installed_file" | sort_newest "$(url_decode "${url##*/}")" | head -n 1) == "$installed_file" ]]; then
         say "⚠ ${PROGRESS_LABEL:-}: the server's newest is $asset_name, older than the installed $installed_file, skipping"
         return 1
     fi

@@ -27,7 +27,7 @@ static_head() {
 
     [[ -z "$asset_url" ]] && asset_url="$url"
     # redirects can land on signed URLs with a long query string
-    asset_name="${asset_url%%\?*}"; asset_name="${asset_name##*/}"
+    asset_name=$(url_file_name "$asset_url")
     latest_tag="static"
     for part in "$remote_length" "${remote_etag//\"/}" "$asset_name"; do
         [[ -n "$part" ]] && latest_tag+="-$part"

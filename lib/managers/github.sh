@@ -220,7 +220,7 @@ github_resolve() {
     [[ -n "$result" ]] || result=$(pick_release_asset "$all_json" "$asset_pat")
 
     IFS=$'\t' read -r latest_tag asset_url remote_digest <<<"$result"
-    asset_name="${asset_url##*/}"
+    asset_name=$(url_file_name "$asset_url")
 }
 
 # The tag decides, then the asset's digest: rolling releases (latest,

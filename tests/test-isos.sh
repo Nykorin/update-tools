@@ -107,3 +107,13 @@ test_iso_not_listed_in_checksum_file() {
     assert_out "⚠ test: Test.iso isn't listed in SHA256SUMS, skipping"
     refute_file "$ISO/T/Test.iso"
 }
+
+test_iso_name_with_an_escaped_space() {
+    fake_iso "$SRC/Distro 1.iso" "spaced"
+    iso_cfg sp 'Distro%201.iso' Distro
+    ut -m iso
+    assert_out "sp ✓ updated to"
+    # the checksum file lists the name with its space
+    assert_content "$ISO/Distro/Distro 1.iso" "spaced"
+    assert_json "$ISO_DB/sp.json" .state.installed_file "Distro 1.iso"
+}

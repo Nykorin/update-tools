@@ -57,7 +57,7 @@ forgejo_resolve() {
     forgejo_releases "$repo_url" || return 1
     result=$(pick_release_asset "$release_json" "$asset_pat")
     IFS=$'\t' read -r latest_tag asset_url _ <<<"$result"
-    asset_name="${asset_url%%\?*}"; asset_name="${asset_name##*/}"
+    asset_name=$(url_file_name "$asset_url")
 }
 
 # Sets repo_url when LINK is a Forgejo or Gitea project, or a page or asset

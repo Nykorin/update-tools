@@ -209,6 +209,22 @@ test_dirlist_never_downgrades() {
     assert_file "$APP/Tool-3.0.AppImage"
 }
 
+test_dirlist_escaped_names() {
+    mkdir -p "$WEB/tool/1.0" "$WEB/tool/2.0"
+    fake_appimage "$WEB/tool/1.0/My Tool-1.0.AppImage" tool
+    fake_appimage "$WEB/tool/2.0/My Tool-2.0.AppImage" tool
+    cfg "$APP_DB/dl.json" "{\"manager\": \"dirlist\", \"url\": \"$WEB_URL/tool/*/My%20Tool-*.AppImage\"}"
+    ut -m app
+    assert_out "dl ✓ updated to My Tool-2.0.AppImage"
+    assert_file "$APP/My Tool-2.0.AppImage"
+    # the no-downgrade check compares decoded names too
+    rm -r "$WEB/tool/2.0"
+    fake_appimage "$APP/My Tool-3.0.AppImage" tool
+    jq '.state.installed_file = "My Tool-3.0.AppImage"' "$APP_DB/dl.json" > "$T/x" && mv "$T/x" "$APP_DB/dl.json"
+    ut -m app -f
+    assert_out "⚠ dl: the server's newest is My Tool-1.0.AppImage, older than the installed My Tool-3.0.AppImage, skipping"
+}
+
 test_dirlist_nothing_matches() {
     mkdir -p "$WEB/empty"
     cfg "$APP_DB/dl.json" "{\"manager\": \"dirlist\", \"url\": \"$WEB_URL/empty/*/Tool-*.AppImage\"}"

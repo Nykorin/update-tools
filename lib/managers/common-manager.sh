@@ -14,6 +14,31 @@
 CURL_META=(--connect-timeout 20 --max-time 120)
 CURL_DL=(--connect-timeout 20 --speed-limit 1024 --speed-time 60)
 
+# $1 with its %XX escapes decoded (a space, accented letters), except those
+# that would make a bad file name here, on exFAT or in a desktop entry's Exec
+# line: control characters and / \ : * ? " < > | % ` $ stay escaped.
+url_decode() {
+    local s="$1" out="" hex ch
+    while [[ "$s" =~ %([0-9A-Fa-f]{2}) ]]; do
+        hex="${BASH_REMATCH[1]}"
+        out+="${s%%"${BASH_REMATCH[0]}"*}"
+        s="${s#*"${BASH_REMATCH[0]}"}"
+        printf -v ch '%b' "\\x$hex"
+        if (( 16#$hex < 32 || 16#$hex == 127 )) || [[ "$ch" == [/\\:*?\"\<\>\|%\`\$] ]]; then
+            out+="%$hex"
+        else
+            out+="$ch"
+        fi
+    done
+    printf '%s' "$out$s"
+}
+
+# The file name a download URL $1 ends in: no query string, escapes decoded.
+url_file_name() {
+    local s="${1%%\?*}"
+    url_decode "${s##*/}"
+}
+
 # GETs $1, following redirects, into HTTP_BODY and HTTP_CODE (000 when the
 # server never answered). Returns curl's status. Call it directly, never inside
 # $(...), or the results stay in the subshell.

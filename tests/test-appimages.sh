@@ -260,3 +260,29 @@ test_remove_picker() {
     assert_out "✓ appa: uninstalled"
     assert_file "$APP/AppB.AppImage"
 }
+
+# --- names from URLs ---------------------------------------------------------
+
+test_url_file_name() {
+    # shellcheck source=lib/load.sh
+    source "$REPO_DIR/lib/load.sh"
+    [[ "$(url_file_name 'https://h/a/My%20App.AppImage?sig=x%20y')" == "My App.AppImage" ]] || fail "space"
+    [[ "$(url_file_name 'https://h/Caf%C3%A9-1.iso')" == "Café-1.iso" ]] || fail "UTF-8"
+    # a slash, and what exFAT or a desktop entry can't take, stay escaped
+    [[ "$(url_file_name 'https://h/a%2F..%2Fb.iso')" == "a%2F..%2Fb.iso" ]] || fail "slash decoded"
+    [[ "$(url_file_name 'https://h/a%3Ab%25c%24d%60e%0A.iso')" == "a%3Ab%25c%24d%60e%0A.iso" ]] || fail "unsafe decoded"
+}
+
+test_app_name_with_an_escaped_space() {
+    fake_appimage "$SRC/My App-1.0.AppImage" myapp
+    cfg "$APP_DB/myapp.json" "{\"manager\": \"static\", \"url\": \"file://$SRC/My%20App-1.0.AppImage\"}"
+    ut -m app
+    assert_out "myapp ✓ updated to static-"
+    assert_file "$APP/My App-1.0.AppImage"
+    refute_glob "$APP" "*%20*"
+    assert_file_has "$APPS/myapp.desktop" "\"$APP/My App-1.0.AppImage\""
+    # and it's up to date afterwards, not reinstalled
+    settings "app_dir=~/AppImages" "skip_checked=off"
+    ut -m app
+    assert_out "myapp ✓ up to date"
+}
