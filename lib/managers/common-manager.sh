@@ -1,11 +1,18 @@
 # shellcheck shell=bash disable=SC2154,SC2034
-# common-manager.sh: what every manager shares: resolve_latest_asset, which
+# common-manager.sh: what every manager shares: the curl timeouts (the
+# downloads, ISO checksums and make use them too), resolve_latest_asset, which
 # hands the item to its manager's NAME_resolve (lib/managers/NAME.sh), the
 # up-to-date test (NAME_up_to_date where a manager has its own, else the
 # version), and the asset patterns of the release managers. Loaded by load.sh
 # before the managers.
 # SC2154: cfg keys and per-item variables are assigned outside this file.
 # SC2034: the results (latest_tag, asset_url …) are read outside it.
+
+# A server that accepts the connection and then never answers would hang a run.
+# Small requests get a hard limit; downloads only fail when they stall, so a
+# big ISO on a slow line still finishes.
+CURL_META=(--connect-timeout 20 --max-time 120)
+CURL_DL=(--connect-timeout 20 --speed-limit 1024 --speed-time 60)
 
 # ---------------------------------------------------------------------------
 # Asset patterns (github, gitlab, forgejo)

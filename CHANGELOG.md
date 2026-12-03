@@ -16,6 +16,9 @@ Each bullet starts with the file it touches. "both updaters" means `update-appim
 ### Changed
 - **lib/managers/, lib/managers.sh, lib/net.sh, lib/load.sh:** Each manager has its own file in `lib/managers/` (`github.sh`, `gitlab.sh`, `forgejo.sh`, `static.sh`, `dirlist.sh`, `dateprobe.sh`, `jsonfeed.sh`) with its lookup as `NAME_resolve`, its own requests and helpers (the GitHub, GitLab and Forgejo requests, the token and the rate tracking leave `net.sh`, which keeps the curl timeouts), and `NAME_up_to_date` for github and static. `common-manager.sh` holds what they share: `resolve_latest_asset`, which now calls the cfg's manager by name, `is_up_to_date`, `shown_version` and the asset patterns. `managers.sh` is gone. No change in behaviour: check runs with the old and new code on copies of every AppImage and ISO cfg and 20 worlds, plus a forgejo, a jsonfeed and a GitHub 304, print the same lines *(Claude, directed by user)*
 
+### Removed
+- **lib/net.sh, lib/managers/common-manager.sh, lib/load.sh:** `net.sh`, which held only the curl timeouts after the managers' split; `CURL_META` and `CURL_DL` are now in `common-manager.sh`, unchanged *(Claude, directed by user)*
+
 ## [2026-11-24]
 
 ### Added

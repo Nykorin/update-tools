@@ -12,8 +12,6 @@ source "$LIB_DIR/progress.sh" || exit 1
 source "$LIB_DIR/log.sh" || exit 1
 # shellcheck source=lib/cli.sh
 source "$LIB_DIR/cli.sh" || exit 1
-# shellcheck source=lib/net.sh
-source "$LIB_DIR/net.sh" || exit 1
 # shellcheck source=lib/cfg.sh
 source "$LIB_DIR/cfg.sh" || exit 1
 # shellcheck source=lib/files.sh
