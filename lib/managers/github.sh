@@ -241,3 +241,20 @@ github_up_to_date() {
         return 0  # no sha256 to compare; adopt the upload time from now on
     fi
 }
+
+# make's link reader (update-tools make): the release, its asset and the pattern for it.
+github_from_link() {
+    local api_url
+    repo="${link#*github.com/}"
+    IFS=/ read -r owner project _ <<<"$repo"
+    [[ -n "$owner" && -n "$project" ]] || make_die "no owner/repo in $link"
+    repo="$owner/${project%.git}"
+    PROGRESS_LABEL="$repo"
+    api_url="https://api.github.com/repos/${repo}/releases?per_page=100"
+    # the same URL resolve_latest_asset asks for, so its check comes from the cache
+    github_releases "$api_url" || exit 1
+    choose_asset "$release_json" '.assets[].name'
+    manager=github allow_prereleases="$prerelease"
+    asset_pattern '.assets[].name'
+    default_name=$(clean_name "${repo#*/}")
+}

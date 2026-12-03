@@ -4,7 +4,7 @@
 # its items or picks single ones; after the check, the updates found are
 # offered for download (all marked). The runs themselves are the usual
 # run_modes, limited through MODE_ITEMS. Loaded by load.sh. It sets (SC2034)
-# variables that main.sh reads.
+# variables that modes.sh and items.sh read.
 
 menu_available() { [[ -t 0 && -t 1 ]] && command -v fzf &>/dev/null; }
 

@@ -178,73 +178,6 @@ asset_pattern() {
     exit 1
 }
 
-from_github() {
-    local api_url
-    repo="${link#*github.com/}"
-    IFS=/ read -r owner project _ <<<"$repo"
-    [[ -n "$owner" && -n "$project" ]] || make_die "no owner/repo in $link"
-    repo="$owner/${project%.git}"
-    PROGRESS_LABEL="$repo"
-    api_url="https://api.github.com/repos/${repo}/releases?per_page=100"
-    # the same URL resolve_latest_asset asks for, so its check comes from the cache
-    github_releases "$api_url" || exit 1
-    choose_asset "$release_json" '.assets[].name'
-    manager=github allow_prereleases="$prerelease"
-    asset_pattern '.assets[].name'
-    default_name=$(clean_name "${repo#*/}")
-}
-
-from_gitlab() {
-    local project="${link#*gitlab.com/}"
-    project="${project%%/-/*}"; project="${project%/}"; project="${project%.git}"
-    PROGRESS_LABEL="$project"
-    gitlab_releases "$project" || exit 1
-    # an asset's link ends in /download, so find its name in the list
-    wanted=$(jq -r --arg u "$link" '[.[].assets.links[]? | select(.url == $u or .direct_asset_url == $u) | .name][0] // empty' <<<"$release_json" 2>/dev/null)
-    choose_asset "$release_json" '(.assets.links // [])[].name'
-    manager=gitlab repo_url="https://gitlab.com/$project"
-    asset_pattern '(.assets.links // [])[].name'
-    default_name=$(clean_name "${project##*/}")
-}
-
-# Sets repo_url when LINK is a Forgejo or Gitea project, or a page or asset
-# under one: the host's API knows OWNER/REPO. Any other server answers with an
-# error, and the link is a static download.
-is_forgejo() {
-    local api found
-    api=$(forgejo_api_url "$link") || return 1
-    found=$(curl -fsL "${CURL_META[@]}" "$api" 2>/dev/null | jq -r '.html_url | strings' 2>/dev/null) || return 1
-    [[ "$found" == http*://* ]] || return 1
-    debug "$api answers: a Forgejo project, $found"
-    repo_url="$found"
-}
-
-from_forgejo() {
-    PROGRESS_LABEL="${repo_url#*://}"
-    forgejo_releases "$repo_url" || exit 1
-    choose_asset "$release_json" '.assets[].name'
-    manager=forgejo allow_prereleases="$prerelease"
-    asset_pattern '.assets[].name'
-    default_name=$(clean_name "${repo_url##*/}")
-}
-
-from_static() {
-    local given="${link%%\?*}"
-    given="${given##*/}"
-    PROGRESS_LABEL="$given"
-    static_head "$link" || exit 1
-    debug "the link lands on $asset_name"
-    if ! grep -qiE "$(asset_patterns | paste -sd'|')" <<<"$asset_name"; then
-        say "⚠ $asset_name doesn't look like a .$ITEM_EXT file; check that the link is the download itself"
-    fi
-    # a version in the link itself means it never points at a newer release
-    if [[ "$given" =~ [0-9]+\.[0-9]+|[0-9]{6,} ]]; then
-        say "⚠ $given names one release: a static cfg only sees that file change. For newer releases, use a link without the version, or \"manager\": \"dirlist\" with * in place of it"
-    fi
-    manager=static url="$link"
-    default_name=$(clean_name "$asset_name")
-}
-
 # Sets checksum to the first checksum file next to the ISO that lists it, tried
 # through the ISO module's own lookup. Empty when none does. The link's own name
 # covers a redirect (Garuda: latest.iso.sha256); the glob, which needs a
@@ -264,127 +197,6 @@ find_checksum() {
         fi
     done
     checksum=""
-}
-
-# --- The guided version: update-tools make with no link, on a terminal with
-# fzf (menu_available). It asks for what the flags would give (the kind, the
-# link, stable or pre-releases), then for what make otherwise guesses or gives
-# up on: the file when a release has several, the cfg's name, an ISO's folder
-# and checksum file. Then it shows the cfg and asks before writing it. These
-# set make_cfg's locals (bash's dynamic scope).
-MAKE_TUI=0
-
-# One choice from fzf: lines are VALUE<tab>TEXT; prints VALUE, nothing on Esc.
-make_tui_pick() {
-    local header="$1"; shift
-    printf '%s\n' "$@" | menu_fzf --no-multi --header="$header" | cut -f1
-}
-
-# Nothing was written: the user stopped. Not an error.
-make_tui_quit() { echo "nothing written" >&2; exit 0; }
-
-# The kind: every one whose folder is there; the rest are named in the header.
-make_tui_kind() {
-    local m dir unavailable=""
-    local -a lines=()
-    for m in app apw iso; do
-        ITEM_TYPE="$m"; item_settings
-        if mode_dir; then
-            lines+=("$(printf '%s\t%-20s %s' "$m" "$ITEM_TITLE" "$(tilde "$dir")")")
-        else
-            unavailable+=$(mode_dir_reason)
-        fi
-    done
-    (( ${#lines[@]} )) || make_die "no folder to add an item to:$unavailable"
-    type_arg=$(make_tui_pick "Add an item: what kind?  (Enter: choose, Esc: quit)${unavailable:+$'\n'Not available:$unavailable}" "${lines[@]}")
-    [[ -n "$type_arg" ]] || make_tui_quit
-}
-
-# The link, and for GitHub whether pre-releases count.
-make_tui_link() {
-    echo "A GitHub, GitLab or Forgejo project (or one of its release files), or any download link:" >&2
-    read -r -e -p "Link: " link || make_tui_quit
-    link="${link#"${link%%[![:space:]]*}"}"; link="${link%"${link##*[![:space:]]}"}"
-    [[ -n "$link" ]] || make_tui_quit
-    if [[ -z "$prerelease" && "$link" == *github.com/* ]]; then
-        prerelease=$(make_tui_pick "Which releases?  (Enter: choose, Esc: quit)" \
-            $'false\tthe latest stable release (the default)' \
-            $'true\tthe newest release, pre-releases included')
-        [[ -n "$prerelease" ]] || make_tui_quit
-    fi
-}
-
-# A release with several files that could be it: pick one (choose_asset).
-make_tui_asset() {
-    local a
-    local -a lines=()
-    for a in "$@"; do lines+=("$a"$'\t'"$a"); done
-    asset=$(make_tui_pick "Release $tag has several files: which one?  (Enter: choose, Esc: quit)" "${lines[@]}")
-    [[ -n "$asset" ]] || make_tui_quit
-}
-
-# The cfg's name, offered for editing; a taken one may be replaced (as -o),
-# else it's asked again.
-make_tui_name() {
-    while :; do
-        read -r -e -i "$default_name" -p "Name for the cfg: " name || make_tui_quit
-        [[ -n "$name" ]] || make_tui_quit
-        if [[ "$name" == */* || "$name" == .* ]]; then
-            echo "  a name, without / and not starting with a dot" >&2
-        elif [[ -e "$CFG_DIR/$name.json" ]] && (( ! overwrite )); then
-            ask_yes "  $(tilde "$CFG_DIR/$name.json") already exists. Replace it?"
-            case $? in
-                0) overwrite=1; return 0 ;;
-                2) make_tui_quit ;;
-            esac
-        else
-            return 0
-        fi
-        default_name="$name"
-    done
-}
-
-# An ISO's folder: one already on the drive, or a new one (relative to the
-# root, made when the ISO is first downloaded).
-make_tui_folder() {
-    local f
-    local -a lines=($'+\t+ a new folder')
-    while IFS= read -r -d '' f; do
-        lines+=("$f"$'\t'"$f")
-    done < <(find "$dir" -mindepth 1 -maxdepth 4 -type d \( -name '.*' -prune -o -printf '%P\0' \) 2>/dev/null | sort -z)
-    folder=$(make_tui_pick "Which folder holds this ISO?  (Enter: choose, Esc: quit)"$'\n'"Folders under $(tilde "$dir")" "${lines[@]}")
-    [[ -n "$folder" ]] || make_tui_quit
-    [[ "$folder" == + ]] || return 0
-    while :; do
-        read -r -e -i "$name" -p "New folder, under $(tilde "$dir")/: " folder || make_tui_quit
-        folder="${folder%/}"
-        [[ -n "$folder" ]] || make_tui_quit
-        # the updater's own rules for "folder"
-        if [[ "$folder" == /* || "/$folder/" == */../* ]]; then
-            echo "  a folder under $(tilde "$dir"), without .." >&2
-        else
-            return 0
-        fi
-    done
-}
-
-# An ISO's checksum file, when none of the usual names was found: asked for,
-# and tried with the ISO lookup itself; empty leaves it to be added by hand.
-make_tui_checksum() {
-    local c
-    while [[ -z "$checksum" ]]; do
-        echo "No checksum file found next to the ISO. A name or glob next to it, or a URL ({iso} is the ISO's name):" >&2
-        read -r -e -p "Checksum file (empty: add it later): " c || make_tui_quit
-        [[ -n "$c" ]] || return 0
-        checksum="$c"
-        # a miss is reported below, not logged
-        if RUN_LOG="" item_prepare_check >/dev/null 2>&1; then
-            debug "checksum file: $sum_url"
-        else
-            echo "  $asset_name isn't listed in $c (or it couldn't be fetched)" >&2
-            checksum=""
-        fi
-    done
 }
 
 make_cfg() {
@@ -464,9 +276,9 @@ make_cfg() {
 
     unset "${CFG_KEYS[@]}"
     case "$link" in
-        *://github.com/*|*://www.github.com/*) from_github ;;
-        *://gitlab.com/*)                      from_gitlab ;;
-        *)  if is_forgejo; then from_forgejo; else from_static; fi ;;
+        *://github.com/*|*://www.github.com/*) github_from_link ;;
+        *://gitlab.com/*)                      gitlab_from_link ;;
+        *)  if forgejo_is_project; then forgejo_from_link; else static_from_link; fi ;;
     esac
     # only GitHub and Forgejo mark pre-releases
     [[ "$manager" != github && "$manager" != forgejo && "$prerelease" == true ]] && say "⚠ -p only applies to GitHub and Forgejo releases, ignored"

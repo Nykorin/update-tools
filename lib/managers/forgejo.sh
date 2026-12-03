@@ -59,3 +59,25 @@ forgejo_resolve() {
     IFS=$'\t' read -r latest_tag asset_url _ <<<"$result"
     asset_name="${asset_url%%\?*}"; asset_name="${asset_name##*/}"
 }
+
+# Sets repo_url when LINK is a Forgejo or Gitea project, or a page or asset
+# under one: the host's API knows OWNER/REPO. Any other server answers with an
+# error, and the link is a static download.
+forgejo_is_project() {
+    local api found
+    api=$(forgejo_api_url "$link") || return 1
+    found=$(curl -fsL "${CURL_META[@]}" "$api" 2>/dev/null | jq -r '.html_url | strings' 2>/dev/null) || return 1
+    [[ "$found" == http*://* ]] || return 1
+    debug "$api answers: a Forgejo project, $found"
+    repo_url="$found"
+}
+
+# make's link reader (update-tools make): the release, its asset and the pattern for it.
+forgejo_from_link() {
+    PROGRESS_LABEL="${repo_url#*://}"
+    forgejo_releases "$repo_url" || exit 1
+    choose_asset "$release_json" '.assets[].name'
+    manager=forgejo allow_prereleases="$prerelease"
+    asset_pattern '.assets[].name'
+    default_name=$(clean_name "${repo_url##*/}")
+}

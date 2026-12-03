@@ -70,3 +70,17 @@ gitlab_resolve() {
     IFS=$'\t' read -r latest_tag asset_url asset_name <<<"$result"
     asset_name="${asset_name//\//_}"
 }
+
+# make's link reader (update-tools make): the release, its asset and the pattern for it.
+gitlab_from_link() {
+    local project="${link#*gitlab.com/}"
+    project="${project%%/-/*}"; project="${project%/}"; project="${project%.git}"
+    PROGRESS_LABEL="$project"
+    gitlab_releases "$project" || exit 1
+    # an asset's link ends in /download, so find its name in the list
+    wanted=$(jq -r --arg u "$link" '[.[].assets.links[]? | select(.url == $u or .direct_asset_url == $u) | .name][0] // empty' <<<"$release_json" 2>/dev/null)
+    choose_asset "$release_json" '(.assets.links // [])[].name'
+    manager=gitlab repo_url="https://gitlab.com/$project"
+    asset_pattern '(.assets.links // [])[].name'
+    default_name=$(clean_name "${project##*/}")
+}

@@ -63,12 +63,6 @@ block_draw() {
 
 block_redraw() { block_erase; block_draw; }
 
-# Copies a permanent line, plain, to the session log (RUN_LOG, start_log).
-run_log() {
-    [[ -n "${RUN_LOG:-}" ]] && printf '%s\n' "$*" >> "$RUN_LOG"
-    return 0
-}
-
 say() {
     local text
     run_log "$*"

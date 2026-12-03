@@ -66,3 +66,22 @@ static_up_to_date() {
     [[ -n "$remote_etag" && -n "${etag:-}" ]] && { known=1; [[ "$remote_etag" == "$etag" ]] || changed=1; }
     (( known && ! changed ))
 }
+
+# make's link reader (update-tools make): where the link lands, with warnings for a link that
+# doesn't look like a download or names one release.
+static_from_link() {
+    local given="${link%%\?*}"
+    given="${given##*/}"
+    PROGRESS_LABEL="$given"
+    static_head "$link" || exit 1
+    debug "the link lands on $asset_name"
+    if ! grep -qiE "$(asset_patterns | paste -sd'|')" <<<"$asset_name"; then
+        say "⚠ $asset_name doesn't look like a .$ITEM_EXT file; check that the link is the download itself"
+    fi
+    # a version in the link itself means it never points at a newer release
+    if [[ "$given" =~ [0-9]+\.[0-9]+|[0-9]{6,} ]]; then
+        say "⚠ $given names one release: a static cfg only sees that file change. For newer releases, use a link without the version, or \"manager\": \"dirlist\" with * in place of it"
+    fi
+    manager=static url="$link"
+    default_name=$(clean_name "$asset_name")
+}
