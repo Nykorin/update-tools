@@ -6,6 +6,13 @@ Contributors: user (design & direction), Claude (original scripts), Grok (modula
 
 Each bullet starts with the file it touches. "both updaters" means `update-appimages.sh` and `update-apworlds.sh`.
 
+## [2026-12-03]
+
+### Added
+- **lib/managers.sh, lib/net.sh:** A `forgejo` manager for projects on Forgejo or Gitea servers (Codeberg, or self-hosted like ES-DE's `git.es-de.org`, since ES-DE left gitlab.com): `repo_url` is the project's address, with `repo_filename` or `repo_regex`, and `allow_prereleases` as for `github`. The release list (50 newest, fetched once per project per run) has GitHub's format, so the same asset choice applies; the tag decides whether it's up to date. github's `allow_prereleases` check moves into `prerelease_flag`, shared by both *(Claude, directed by user)*
+- **lib/make.sh:** `update-tools make -o`/`--overwrite` replaces an existing cfg, for an item whose source moved. The new cfg comes from the link; it keeps the old one's `install_name`, `icon_name`, `apworld_filename`, `checksum_save`, an ISO's `folder` and its `checksum` while that still lists the new file, and the state's `installed_file`, `current_version`, `iso_hash` and `checksum_file`, so the installed release isn't downloaded again. The old manager's ETag, digest, size and date, and `last_checked`, are dropped. The old cfg is printed (and so kept in the session log), and the new one is written through a temp file. The guided version asks `Replace it? [y/N]` for a name that's taken. Not in the Windows port *(Claude, directed by user)*
+- **lib/make.sh:** `make` recognizes a Forgejo or Gitea project, or a release file's link under one, by asking the host's API about OWNER/REPO, and writes a `forgejo` cfg; other links stay static downloads *(Claude, directed by user)*
+
 ## [2026-11-24]
 
 ### Added

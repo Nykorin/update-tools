@@ -1,6 +1,6 @@
 # shellcheck shell=bash disable=SC2154
-# managers.sh: the managers (github, gitlab, jsonfeed, static, dirlist,
-# dateprobe) and the up-to-date test. Loaded by load.sh.
+# managers.sh: the managers (github, gitlab, forgejo, jsonfeed, static,
+# dirlist, dateprobe) and the up-to-date test. Loaded by load.sh.
 # SC2154: cfg keys and per-item variables are assigned outside this file.
 
 # ---------------------------------------------------------------------------
@@ -75,6 +75,20 @@ pick_gitlab_asset() {
               | [$r.tag_name, ($a.direct_asset_url // $a.url), $a.name] ]
             | (.[0] // empty) | @tsv
         end' <<<"$json" 2>/dev/null
+}
+
+# Sets pre, pick_github_asset's flag, from allow_prereleases: auto starts with
+# stable releases only. Returns 1, having said why, for any other value. Call
+# it directly: say inside $(...) would be captured.
+prerelease_flag() {
+    case "${allow_prereleases:-auto}" in
+        false|auto) pre=false ;;
+        true)       pre=true ;;
+        *)
+            say "⚠ ${PROGRESS_LABEL:-}: allow_prereleases must be auto, false or true (got '${allow_prereleases}'), skipping"
+            return 1
+            ;;
+    esac
 }
 
 # ---------------------------------------------------------------------------
@@ -225,14 +239,7 @@ resolve_latest_asset() {
 
             local result pre all_json page_url="$api_url" first_etag="$remote_etag"
 
-            case "${allow_prereleases:-auto}" in
-                false|auto) pre=false ;;
-                true)       pre=true ;;
-                *)
-                    say "⚠ ${PROGRESS_LABEL:-}: allow_prereleases must be auto, false or true (got '${allow_prereleases}'), skipping"
-                    return 1
-                    ;;
-            esac
+            prerelease_flag || return 1
 
             # Older releases live on later pages (100 each); fetch them only
             # while nothing matches. The ETag stays page 1's: any new release
@@ -269,6 +276,22 @@ resolve_latest_asset() {
             # the link's own name: URLs often end in /download or carry ?job=…
             IFS=$'\t' read -r latest_tag asset_url asset_name <<<"$result"
             asset_name="${asset_name//\//_}"
+            ;;
+
+        forgejo)
+            # Forgejo and Gitea (Codeberg, git.es-de.org): GitHub's release
+            # format, without digests or ETags, so the tag alone decides
+            require_keys "forgejo manager" repo_url || return 1
+            local asset_pat release_json result pre
+            asset_regex forgejo || return 1
+            prerelease_flag || return 1
+            forgejo_releases "$repo_url" || return 1
+            result=$(pick_github_asset "$release_json" "$asset_pat" "$pre")
+            if [[ -z "$result" && "${allow_prereleases:-auto}" == auto ]]; then
+                result=$(pick_github_asset "$release_json" "$asset_pat" true)
+            fi
+            IFS=$'\t' read -r latest_tag asset_url _ <<<"$result"
+            asset_name="${asset_url%%\?*}"; asset_name="${asset_name##*/}"
             ;;
 
         jsonfeed)
