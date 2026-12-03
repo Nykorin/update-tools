@@ -1,0 +1,175 @@
+#!/bin/bash
+# run-tests: update-tools' test suite. Each test runs in a subshell with a
+# sandbox of its own (lib.sh), so the real AppImages, worlds, ISOs and
+# settings are never touched, and nothing goes to the internet: GitHub and
+# GitLab answers come from a curl stub (bin/curl), the rest from file:// URLs
+# and a local web server (python3 -m http.server on 127.0.0.1).
+set -uo pipefail
+
+TESTS_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+
+# The man-page colours, on a terminal without NO_COLOR only.
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+    H=$'\e[1;31m' A=$'\e[4;1;32m' N=$'\e[1;33;44m' D=$'\e[2m' R=$'\e[0m'
+    OK=$'\e[32m' BAD=$'\e[31m' SKIP=$'\e[33m'
+else
+    H="" A="" N="" D="" R="" OK="" BAD="" SKIP=""
+fi
+
+usage() {
+    cat <<EOF
+${H}USAGE${R}
+    ${H}run-tests${R} [${H}-j${R} ${A}N${R}] [${H}-k${R}] [${H}-v${R}] [${H}-l${R}] [${A}PATTERN${R}...]
+
+${H}DESCRIPTION${R}
+    Runs update-tools' tests, each in a sandbox of its own. Nothing touches the
+    real folders or settings, and nothing goes to the internet.
+
+${H}OPTIONS${R}
+    ${H}-j${R} ${A}N${R}        run ${A}N${R} tests at a time ${D}(default 4)${R}
+    ${H}-k${R}          keep the sandboxes, and print where they are
+    ${H}-v${R}          show every test's log, not only the failed ones'
+    ${H}-l${R}          list the tests and exit
+    ${H}-h${R}          show this help
+    ${A}PATTERN${R}     run only the tests whose names match a glob ${D}(test_make_*)${R}
+
+${H}NEEDS${R}
+    bash, jq, curl and python3 ${D}(fixtures, the web server, the pty tests)${R};
+    shellcheck, fzf and unzip are used when they're there ${D}(tests skip otherwise)${R}
+
+${H}EXIT STATUS${R}
+    0 when every test passed or was skipped, 1 when one failed, 2 for a usage
+    error. ${N}Skipped tests don't fail the run.${R}
+EOF
+}
+
+JOBS=4 KEEP=0 VERBOSE=0 LIST=0
+while getopts ':j:kvlh' opt; do
+    case "$opt" in
+        j) [[ "$OPTARG" =~ ^[1-9][0-9]*$ ]] || { echo "run-tests: -j needs a number" >&2; exit 2; }
+           JOBS="$OPTARG" ;;
+        k) KEEP=1 ;;
+        v) VERBOSE=1 ;;
+        l) LIST=1 ;;
+        h) usage; exit 0 ;;
+        :) echo "run-tests: -$OPTARG needs a value" >&2; exit 2 ;;
+        *) echo "run-tests: unknown option -$OPTARG" >&2; NO_COLOR=1 usage >&2; exit 2 ;;
+    esac
+done
+shift $((OPTIND - 1))
+PATTERNS=("$@")
+
+# The tests, in file order: every test_NAME() in test-*.sh.
+mapfile -t TEST_FILES < <(printf '%s\n' "$TESTS_DIR"/test-*.sh | sort)
+declare -a TESTS=()
+for f in "${TEST_FILES[@]}"; do
+    while read -r t; do
+        if (( ${#PATTERNS[@]} )); then
+            keep=0
+            for p in "${PATTERNS[@]}"; do
+                # shellcheck disable=SC2053  # a glob on purpose
+                [[ "$t" == $p ]] && keep=1
+            done
+            (( keep )) || continue
+        fi
+        TESTS+=("$t")
+    done < <(sed -n 's/^\(test_[a-z0-9_]*\)() *{.*/\1/p' "$f")
+done
+if (( LIST )); then
+    printf '%s\n' "${TESTS[@]}"
+    exit 0
+fi
+(( ${#TESTS[@]} )) || { echo "run-tests: no test matches ${PATTERNS[*]}" >&2; exit 2; }
+
+for cmd in jq curl python3; do
+    command -v "$cmd" &>/dev/null || { echo "run-tests: $cmd is needed" >&2; exit 2; }
+done
+(( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3) )) ||
+    { echo "run-tests: bash 4.3 or newer is needed" >&2; exit 2; }
+
+TEST_TMP=$(mktemp -d "${TMPDIR:-/tmp}/update-tools-tests.XXXXXX")
+SRV_DIR="$TEST_TMP/www"
+mkdir -p "$SRV_DIR" "$TEST_TMP/logs"
+SRV_PID=""
+cleanup() {
+    [[ -n "$SRV_PID" ]] && kill "$SRV_PID" 2>/dev/null
+    if (( KEEP )); then
+        echo "${D}sandboxes kept in $TEST_TMP${R}"
+    else
+        rm -rf "$TEST_TMP"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# The local web server, on a free port: the static, dirlist, dateprobe and
+# forgejo tests use it.
+python3 -u -m http.server --bind 127.0.0.1 --directory "$SRV_DIR" 0 > "$TEST_TMP/server.log" 2>&1 &
+SRV_PID=$!
+for _ in $(seq 50); do
+    port=$(sed -n 's/.* port \([0-9][0-9]*\).*/\1/p' "$TEST_TMP/server.log" | head -n 1)
+    [[ -n "$port" ]] && break
+    sleep 0.1
+done
+[[ -n "${port:-}" ]] || { echo "run-tests: the local web server didn't start:" >&2; cat "$TEST_TMP/server.log" >&2; exit 2; }
+SRV_URL="http://127.0.0.1:$port"
+
+REAL_CURL=$(command -v curl)
+ORIG_PATH="$PATH"
+export REAL_CURL ORIG_PATH TEST_TMP SRV_DIR SRV_URL
+
+# shellcheck source=tests/lib.sh
+source "$TESTS_DIR/lib.sh"
+for f in "${TEST_FILES[@]}"; do
+    # shellcheck disable=SC1090  # the test files are found at run time
+    source "$f"
+done
+
+# One test, in its own subshell; its log (update-tools' output and any FAIL
+# or SKIP line) and status go to files named after it.
+run_one() {
+    local t="$1"
+    ( set -uo pipefail; sandbox; "$t" ) > "$TEST_TMP/logs/$t.log" 2>&1
+    echo $? > "$TEST_TMP/logs/$t.rc"
+}
+
+passed=0 failed=0 skipped=0
+declare -a failures=()
+report() {
+    local t="$1" rc reason
+    rc=$(<"$TEST_TMP/logs/$t.rc")
+    case "$rc" in
+        0)  passed=$((passed + 1)); echo "${OK}✓${R} $t" ;;
+        77) skipped=$((skipped + 1))
+            reason=$(sed -n 's/^SKIP: //p' "$TEST_TMP/logs/$t.log" | head -n 1)
+            echo "${SKIP}-${R} $t ${D}(skipped: $reason)${R}" ;;
+        *)  failed=$((failed + 1)); failures+=("$t")
+            echo "${BAD}✗${R} $t"
+            sed -n 's/^FAIL: /    /p' "$TEST_TMP/logs/$t.log" ;;
+    esac
+    if (( VERBOSE )) || [[ "$rc" != 0 && "$rc" != 77 ]]; then
+        sed 's/^/    │ /' "$TEST_TMP/logs/$t.log" | tail -n 60
+    fi
+}
+
+# Runs up to JOBS at a time, reporting in the order the tests are listed.
+declare -A pid_of=()
+next=0 shown=0
+while (( shown < ${#TESTS[@]} )); do
+    while (( next < ${#TESTS[@]} && next - shown < JOBS )); do
+        run_one "${TESTS[next]}" &
+        pid_of[${TESTS[next]}]=$!
+        next=$((next + 1))
+    done
+    wait "${pid_of[${TESTS[shown]}]}"
+    report "${TESTS[shown]}"
+    shown=$((shown + 1))
+done
+
+echo
+summary="$passed passed, $failed failed, $skipped skipped"
+if (( failed )); then
+    echo "${BAD}$summary${R}: ${failures[*]}"
+    exit 1
+fi
+echo "${OK}$summary${R}"

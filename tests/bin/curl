@@ -1,0 +1,56 @@
+#!/bin/bash
+# The tests' curl: answers api.github.com and gitlab.com from the fixtures in
+# $STUB/index.tsv (URL, status, body file, ETag, Link next; see stub_url in
+# lib.sh) and logs each such request in $STUB/requests.log. A request whose
+# If-None-Match is the fixture's ETag gets a 304. A URL with no fixture gets a
+# 404. Every other URL (file://, the local web server) goes to the real curl.
+set -uo pipefail
+
+args=("$@") url="" headers_file="" if_none_match="" write_out=0 token_on_stdin=0
+while (( $# )); do
+    case "$1" in
+        -D) headers_file="$2"; shift ;;
+        -w) write_out=1; shift ;;
+        -H) case "$2" in
+                If-None-Match:*) if_none_match="${2#If-None-Match: }" ;;
+                @-) token_on_stdin=1 ;;
+            esac
+            shift ;;
+        https://api.github.com/*|https://gitlab.com/*) url="$1" ;;
+    esac
+    shift
+done
+
+if [[ -z "$url" ]]; then
+    # run-tests found the real one before putting this folder first on PATH
+    exec "$REAL_CURL" "${args[@]}"
+fi
+
+# the token arrives on stdin (-H @-); it's never stored. Without one, stdin
+# may be the test's terminal, which must not be read.
+(( token_on_stdin )) && cat > /dev/null
+printf '%s\n' "$url" >> "$STUB/requests.log"
+
+code=404 body_file="" etag="" next=""
+while IFS=$'\t' read -r u c b e n; do
+    if [[ "$u" == "$url" ]]; then code="$c" body_file="$b" etag="$e" next="$n"; fi
+done < "$STUB/index.tsv"
+if [[ -n "$etag" && "$if_none_match" == "$etag" ]]; then
+    code=304 body_file=""
+fi
+
+if [[ -n "$headers_file" ]]; then
+    {
+        printf 'HTTP/2 %s\r\n' "$code"
+        [[ -n "$etag" ]] && printf 'etag: %s\r\n' "$etag"
+        [[ -n "$next" ]] && printf 'link: <%s>; rel="next"\r\n' "$next"
+        printf 'x-ratelimit-limit: 60\r\nx-ratelimit-remaining: 59\r\nx-ratelimit-reset: 2000000000\r\n'
+    } > "$headers_file"
+fi
+if [[ -n "$body_file" ]]; then
+    cat "$body_file"
+elif [[ "$code" == 404 ]]; then
+    printf '{"message":"Not Found"}'
+fi
+(( write_out )) && printf '\n%s' "$code"
+exit 0
