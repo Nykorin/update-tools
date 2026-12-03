@@ -141,61 +141,6 @@ function Get-RegexEscaped([string]$Text) {
     $sb.ToString()
 }
 
-function From-Github($it) {
-    $path = $script:Link.Substring($script:Link.IndexOf('github.com/') + 'github.com/'.Length)
-    $owner, $project = $path.Split('/') | Select-Object -First 2
-    if (-not $owner -or -not $project) { Stop-MakeError "no owner/repo in $($script:Link)" }
-    $it.repo = "$owner/$($project -replace '\.git$', '')"
-    $script:Label = $it.repo
-    # the same URL Resolve-LatestAsset asks for, so its check comes from the cache
-    $r = Get-GithubReleases $it "https://api.github.com/repos/$($it.repo)/releases?per_page=100"
-    if ($r.Rc) { exit 1 }
-    $script:Kind = 'github'
-    Select-Asset $r.Releases ''
-    $it.manager = 'github'
-    $it.allow_prereleases = if ($script:Prerelease) { 'true' } else { 'false' }
-    Set-AssetPattern $it $r.Releases
-    $script:DefaultName = Get-CleanName ($it.repo.Split('/')[1])
-}
-
-function From-Gitlab($it) {
-    $project = $script:Link.Substring($script:Link.IndexOf('gitlab.com/') + 'gitlab.com/'.Length)
-    $project = ($project -replace '/-/.*$', '').TrimEnd('/') -replace '\.git$', ''
-    $script:Label = $project
-    $releases = Get-GitlabReleases $project
-    if ($null -eq $releases) { exit 1 }
-    $script:Kind = 'gitlab'
-    # an asset's link ends in /download, so find its name in the list
-    $wanted = ''
-    foreach ($rel in $releases) {
-        foreach ($l in @($rel.assets.links)) {
-            if ($l -and ($l.url -eq $script:Link -or $l.direct_asset_url -eq $script:Link)) { $wanted = [string]$l.name; break }
-        }
-        if ($wanted) { break }
-    }
-    Select-Asset $releases $wanted
-    $it.manager = 'gitlab'; $it.repo_url = "https://gitlab.com/$project"
-    Set-AssetPattern $it $releases
-    $script:DefaultName = Get-CleanName ($project.Substring($project.LastIndexOf('/') + 1))
-}
-
-function From-Static($it) {
-    $given = $script:Link -replace '\?.*$', ''
-    $given = $given.Substring($given.LastIndexOf('/') + 1)
-    $script:Label = $given
-    if (-not (Invoke-StaticHead $it $script:Link)) { exit 1 }
-    Debug-Line "the link lands on $($it.asset_name)"
-    if ($it.asset_name -notmatch ((Get-AssetPatterns) -join '|')) {
-        Say "⚠ $($it.asset_name) doesn't look like a .$($script:Ext) file; check that the link is the download itself"
-    }
-    # a version in the link itself means it never points at a newer release
-    if ($given -match '[0-9]+\.[0-9]+|[0-9]{6,}') {
-        Say "⚠ $given names one release: a static cfg only sees that file change. For newer releases, use a link without the version, or `"manager`": `"dirlist`" with * in place of it"
-    }
-    $it.manager = 'static'; $it.url = $script:Link
-    $script:DefaultName = Get-CleanName $it.asset_name
-}
-
 # Sets checksum to the first checksum file next to the ISO that lists it, tried
 # through the ISO lookup itself. Empty when none does. The link's own name
 # covers a redirect (Garuda: latest.iso.sha256); the glob, which needs a server
@@ -251,20 +196,18 @@ function Invoke-Make([string]$Link, [string]$Name, [string]$Mode, [string]$Url,
     $s = Get-ModeSettings $script:Type
     $script:Ext = $s.Ext
 
-    $dir = if ($Root) { $Root } else { (Get-Settings)[$s.DirKey] }
-    if (-not $dir) { Stop-MakeError "no folder set for $($s.Title): add $($s.DirKey)=DIR to $(Format-Path $script:SettingsFile), or use -Root DIR" }
-    $dir = $dir.TrimEnd('/', '\')
-    if ($dir -match '^[A-Za-z]:$') { $dir += '\' }
-    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { Stop-MakeError "$dir not found. $($s.NotFoundHint)" }
-    $script:Dir = (Resolve-Path -LiteralPath $dir).ProviderPath
+    $d = Get-ModeDir $s $Root
+    if ($d.Rc -eq 1) { Stop-MakeError "no folder set for $($s.Title): add $($s.DirKey)=DIR to $(Format-Path $script:SettingsFile), or use -Root DIR" }
+    if ($d.Rc -eq 2) { Stop-MakeError "$($d.Dir) not found. $($s.NotFoundHint)" }
+    $script:Dir = (Resolve-Path -LiteralPath $d.Dir).ProviderPath
     $script:IsoDir = $script:Dir
     $cfgDir = Join-Path (Join-Path $script:Dir '.update-tools') 'db'
 
     $it = @{}
     $script:Tag = ''; $script:Asset = ''; $script:DefaultName = ''
-    if ($script:Link -match '^[a-z]+://(www\.)?github\.com/') { From-Github $it }
-    elseif ($script:Link -match '^[a-z]+://gitlab\.com/') { From-Gitlab $it }
-    else { From-Static $it }
+    if ($script:Link -match '^[a-z]+://(www\.)?github\.com/') { github_FromLink $it }
+    elseif ($script:Link -match '^[a-z]+://gitlab\.com/') { gitlab_FromLink $it }
+    else { static_FromLink $it }
     # only GitHub marks pre-releases
     if ($it.manager -ne 'github' -and $script:Prerelease) { Say '⚠ -p only applies to GitHub releases, ignored' }
 

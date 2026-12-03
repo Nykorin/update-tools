@@ -56,15 +56,6 @@ function Get-MenuItemLine($Cfg) {
     "$name`t" + ('{0,-28} {1,-44} {2}' -f $name, $shown, "checked $checked")
 }
 
-# The mode's folder from the settings, as Invoke-Mode reads it; empty if unset.
-function Get-MenuDir([string]$Type) {
-    $dir = (Get-Settings)[(Get-ModeSettings $Type).DirKey]
-    if (-not $dir) { return '' }
-    $dir = $dir.TrimEnd('/', '\')
-    if ($dir -match '^[A-Za-z]:$') { $dir += '\' }
-    $dir
-}
-
 # The menu; $false if a mode couldn't run, or none can.
 function Invoke-Menu {
     $avail = @(); $unavailable = ''
@@ -72,15 +63,15 @@ function Invoke-Menu {
     # the header, since fzf can't grey out a line
     foreach ($m in 'apw', 'iso') {
         $s = Get-ModeSettings $m
-        $dir = Get-MenuDir $m
-        if (-not $dir) {
+        $d = Get-ModeDir $s ''
+        if ($d.Rc -eq 1) {
             $unavailable += "`n  $($s.Title): no $($s.DirKey) in $(Format-Path $script:SettingsFile)"
-        } elseif (-not (Test-Path -LiteralPath $dir -PathType Container)) {
-            $unavailable += "`n  $($s.Title): $(Format-Path $dir) not found. $($s.NotFoundHint)"
+        } elseif ($d.Rc -eq 2) {
+            $unavailable += "`n  $($s.Title): $(Format-Path $d.Dir) not found. $($s.NotFoundHint)"
         } else {
-            $n = (Get-MenuCfgs $dir).Count
+            $n = (Get-MenuCfgs $d.Dir).Count
             $word = if ($n -eq 1) { 'item' } else { 'items' }
-            $avail += "$m`t" + ('{0,-20} {1,4} {2,-5}   {3}' -f $s.Title, $n, $word, (Format-Path $dir))
+            $avail += "$m`t" + ('{0,-20} {1,4} {2,-5}   {3}' -f $s.Title, $n, $word, (Format-Path $d.Dir))
         }
     }
     if ($avail.Count -eq 0) {
@@ -102,7 +93,7 @@ function Invoke-Menu {
             if ($picks -notcontains $m) { continue }
             $s = Get-ModeSettings $m
             $lines = @("*`t* check all for updates, then choose what to download")
-            $lines += @(Get-MenuCfgs (Get-MenuDir $m) | ForEach-Object { Get-MenuItemLine $_ })
+            $lines += @(Get-MenuCfgs (Get-ModeDir (Get-ModeSettings $m) '').Dir | ForEach-Object { Get-MenuItemLine $_ })
             $choice = Get-FzfKeys (Invoke-Fzf $lines @("--header=$($s.Title)  (Tab: mark, Enter: go, Esc: back)"))
             if ($choice.Count -eq 0) { $back = $true; break }
             if ($choice -contains '*') { $check += $m }
