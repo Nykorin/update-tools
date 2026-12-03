@@ -64,9 +64,10 @@ Every change adds its entry to `CHANGELOG.md`, newest date first:
 ## [YYYY-MM-DD]
 
 ### Added
-- **lib/managers/github.sh:** what changed, in a sentence or two *(your name)*
+- **lib/managers/github.sh:** what changed, in one short line *(your name)*
 ```
 
+- One short line per entry; the details go in the code, the docs and the PR.
 - Subsections in this order: `### Added`, `### Changed`, `### Removed`, `### Fixed`.
 - Each bullet names every file it touches (`**update-tools:**` for the command itself, `**all modes:**` for a change to every mode).
 - Don't reword old entries.
