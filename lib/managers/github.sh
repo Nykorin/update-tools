@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2154,SC2034
 # github.sh: the github manager (api.github.com releases), its requests, the
 # token and the rate-limit tracking. Loaded by load.sh. forgejo.sh reuses
-# pick_github_asset and prerelease_flag (Forgejo has GitHub's release format).
+# pick_release_asset and prerelease_flag (Forgejo has GitHub's release format).
 # SC2154: cfg keys and per-item variables are assigned outside this file.
 # SC2034: the results (latest_tag, asset_url …) are read outside it.
 
@@ -153,6 +153,18 @@ pick_github_asset() {
         end' <<<"$json" 2>/dev/null
 }
 
+# pick_github_asset with allow_prereleases applied (pre, set by
+# prerelease_flag): auto takes a pre-release only when no stable release in
+# list $1 has an asset matching $2. Forgejo has the same list format.
+pick_release_asset() {
+    local result
+    result=$(pick_github_asset "$1" "$2" "$pre")
+    if [[ -z "$result" && "${allow_prereleases:-auto}" == auto ]]; then
+        result=$(pick_github_asset "$1" "$2" true)
+    fi
+    printf '%s' "$result"
+}
+
 # Sets pre, pick_github_asset's flag, from allow_prereleases: auto starts with
 # stable releases only. Returns 1, having said why, for any other value. Call
 # it directly: say inside $(...) would be captured.
@@ -205,9 +217,7 @@ github_resolve() {
     done
     remote_etag="$first_etag"
     # auto: a stable release on any page beats a pre-release
-    if [[ -z "$result" && "${allow_prereleases:-auto}" == auto ]]; then
-        result=$(pick_github_asset "$all_json" "$asset_pat" true)
-    fi
+    [[ -n "$result" ]] || result=$(pick_release_asset "$all_json" "$asset_pat")
 
     IFS=$'\t' read -r latest_tag asset_url remote_digest <<<"$result"
     asset_name="${asset_url##*/}"

@@ -285,17 +285,14 @@ make_tui_quit() { echo "nothing written" >&2; exit 0; }
 
 # The kind: every one whose folder is there; the rest are named in the header.
 make_tui_kind() {
-    local m d unavailable=""
+    local m dir unavailable=""
     local -a lines=()
     for m in app apw iso; do
         ITEM_TYPE="$m"; item_settings
-        d="${ROOT_ARG:-$DEFAULT_DIR}"
-        if [[ -z "$d" ]]; then
-            unavailable+=$'\n'"  $ITEM_TITLE: no $DIR_KEY in $(tilde "$SETTINGS_FILE")"
-        elif [[ ! -d "$d" ]]; then
-            unavailable+=$'\n'"  $ITEM_TITLE: $(tilde "$d") not found.${NOT_FOUND_HINT:+ $NOT_FOUND_HINT}"
+        if mode_dir; then
+            lines+=("$(printf '%s\t%-20s %s' "$m" "$ITEM_TITLE" "$(tilde "$dir")")")
         else
-            lines+=("$(printf '%s\t%-20s %s' "$m" "$ITEM_TITLE" "$(tilde "$d")")")
+            unavailable+=$(mode_dir_reason)
         fi
     done
     (( ${#lines[@]} )) || make_die "no folder to add an item to:$unavailable"
@@ -329,15 +326,17 @@ make_tui_asset() {
 # The cfg's name, offered for editing; a taken one may be replaced (as -o),
 # else it's asked again.
 make_tui_name() {
-    local answer
     while :; do
         read -r -e -i "$default_name" -p "Name for the cfg: " name || make_tui_quit
         [[ -n "$name" ]] || make_tui_quit
         if [[ "$name" == */* || "$name" == .* ]]; then
             echo "  a name, without / and not starting with a dot" >&2
         elif [[ -e "$CFG_DIR/$name.json" ]] && (( ! overwrite )); then
-            read -r -p "  $(tilde "$CFG_DIR/$name.json") already exists. Replace it? [y/N] " answer || make_tui_quit
-            [[ "${answer,,}" == y || "${answer,,}" == yes ]] && { overwrite=1; return 0; }
+            ask_yes "  $(tilde "$CFG_DIR/$name.json") already exists. Replace it?"
+            case $? in
+                0) overwrite=1; return 0 ;;
+                2) make_tui_quit ;;
+            esac
         else
             return 0
         fi
@@ -452,16 +451,15 @@ make_cfg() {
 
     ITEM_TYPE="$MODE"
     item_settings
-    dir="${ROOT_ARG:-$DEFAULT_DIR}"; dir="${dir%/}"
-    [[ -n "$dir" ]] || make_die "no folder set for $ITEM_TITLE: add $DIR_KEY=DIR to $(tilde "$SETTINGS_FILE"), or use -r DIR"
-    [[ -d "$dir" ]] || make_die "$dir not found.${NOT_FOUND_HINT:+ $NOT_FOUND_HINT}"
+    mode_dir
+    case $? in
+        1) make_die "no folder set for $ITEM_TITLE: add $DIR_KEY=DIR to $(tilde "$SETTINGS_FILE"), or use -r DIR" ;;
+        2) make_die "$dir not found.${NOT_FOUND_HINT:+ $NOT_FOUND_HINT}" ;;
+    esac
     CFG_DIR="$dir/.update-tools/db"
     require_cmds "$ITEM_TYPE"
-    command -v jq &>/dev/null || make_die "required command not found: jq"
     [[ "$ITEM_TYPE" == iso ]] && load_module
-    GITHUB_HEADERS=$(mktemp)
-    trap 'rm -f "$GITHUB_HEADERS"' EXIT
-    load_github_token
+    start_run
     printf -v checked_at '%(%FT%H:%M)T' "$NOW"
 
     unset "${CFG_KEYS[@]}"
@@ -481,9 +479,9 @@ make_cfg() {
     [[ -n "$name" && "$name" != */* ]] || make_die "can't make a cfg name from the link; pass NAME"
     cfg="$CFG_DIR/$name.json"
     if [[ -e "$cfg" ]]; then
-        (( overwrite )) || make_die "${cfg/#"$HOME"/\~} already exists (-o replaces it)"
+        (( overwrite )) || make_die "$(tilde "$cfg") already exists (-o replaces it)"
         old_json=$(jq --indent 2 'if type == "object" then . else error("not a JSON object") end' "$cfg" 2>&1) ||
-            make_die "${cfg/#"$HOME"/\~} can't be read (${old_json##*$'\n'}); fix or remove it first"
+            make_die "$(tilde "$cfg") can't be read (${old_json##*$'\n'}); fix or remove it first"
     fi
     PROGRESS_LABEL="$name"
 
@@ -541,7 +539,7 @@ make_cfg() {
     done
 
     # the link as the comment, then the keys in the order above
-    local pair json answer line
+    local pair json line
     local -a kv=()
     for pair in "${pairs[@]}"; do kv+=("${pair%%=*}" "${pair#*=}"); done
     json=$(jq -n --indent 2 --arg link "$link" '($ARGS.positional) as $a
@@ -562,15 +560,14 @@ make_cfg() {
     fi
     if (( MAKE_TUI )); then
         # the question before writing, so not in the session log
-        [[ -n "$old_json" ]] && printf '%s\n    %s\n' "Replacing ${cfg/#"$HOME"/\~}:" "${old_json//$'\n'/$'\n'    }"
-        printf '%s\n    %s\n' "${old_json:+With: }${cfg/#"$HOME"/\~} (${tag:+$tag: }$asset_name):" "${json//$'\n'/$'\n'    }"
-        read -r -p "Write it? [Y/n] " answer || make_tui_quit
-        [[ -z "$answer" || "${answer,,}" == y || "${answer,,}" == yes ]] || make_tui_quit
+        [[ -n "$old_json" ]] && printf '%s\n    %s\n' "Replacing $(tilde "$cfg"):" "${old_json//$'\n'/$'\n'    }"
+        printf '%s\n    %s\n' "${old_json:+With: }$(tilde "$cfg") (${tag:+$tag: }$asset_name):" "${json//$'\n'/$'\n'    }"
+        ask_yes "Write it?" y || make_tui_quit
     fi
     mkdir -p "$CFG_DIR"
     # the old cfg goes to the session log, the only copy of it kept
     if [[ -n "$old_json" ]] && (( ! MAKE_TUI )); then
-        say "  ${cfg/#"$HOME"/\~} was:"
+        say "  $(tilde "$cfg") was:"
         while IFS= read -r line; do say "    $line"; done <<<"$old_json"
     elif [[ -n "$old_json" ]]; then
         while IFS= read -r line; do run_log "    $line"; done <<<"$old_json"
@@ -578,16 +575,16 @@ make_cfg() {
     # through a temp file, so a failed write can't leave half a cfg
     if ! { printf '%s\n' "$json" > "$CFG_DIR/.$name.json.tmp" && mv -f "$CFG_DIR/.$name.json.tmp" "$cfg"; }; then
         rm -f "$CFG_DIR/.$name.json.tmp"
-        make_die "could not write ${cfg/#"$HOME"/\~}"
+        make_die "could not write $(tilde "$cfg")"
     fi
     local done_verb=wrote
     [[ -n "$old_json" ]] && done_verb=replaced
     if (( MAKE_TUI )); then
-        say "✓ $done_verb ${cfg/#"$HOME"/\~}"
+        say "✓ $done_verb $(tilde "$cfg")"
     else
-        say "✓ $done_verb ${cfg/#"$HOME"/\~} (${tag:+$tag: }$asset_name):"
+        say "✓ $done_verb $(tilde "$cfg") (${tag:+$tag: }$asset_name):"
         sed 's/^/    /' "$cfg"
-        [[ "$ITEM_TYPE" == iso && -z "$old_json" ]] && say "  \"folder\": \"$folder\" is a guess: set it to the ISO's folder under ${dir/#"$HOME"/\~}"
+        [[ "$ITEM_TYPE" == iso && -z "$old_json" ]] && say "  \"folder\": \"$folder\" is a guess: set it to the ISO's folder under $(tilde "$dir")"
     fi
     say "  $ITEM_CMD -c shows the install; a run without -c does it"
 }

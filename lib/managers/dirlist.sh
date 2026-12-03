@@ -12,15 +12,13 @@
 # 404), and 2 when the server gave no answer (timeout, connection error, other
 # HTTP errors).
 list_dir() {
-    local page code
-    page=$(curl -sL "${CURL_META[@]}" -w '\n%{http_code}' "$1") || return 2
-    code="${page##*$'\n'}"; page="${page%$'\n'*}"
-    case "$code" in
+    http_get "$1" || return 2
+    case "$HTTP_CODE" in
         2??)     ;;
         404|410) return 1 ;;
         *)       return 2 ;;
     esac
-    grep -oE 'href="[^"]+"' <<<"$page" | awk '
+    grep -oE 'href="[^"]+"' <<<"$HTTP_BODY" | awk '
         { h = substr($0, 7, length($0) - 7); sub(/[?#].*/, "", h); sub(/\/download$/, "", h)
           dir = (h ~ /\/$/); sub(/\/$/, "", h); n = split(h, p, "/"); name = p[n]
           if (name != "" && name != "." && name != "..") print name (dir ? "/" : "") }' | sort -u

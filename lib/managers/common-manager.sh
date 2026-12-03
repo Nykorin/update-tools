@@ -14,6 +14,17 @@
 CURL_META=(--connect-timeout 20 --max-time 120)
 CURL_DL=(--connect-timeout 20 --speed-limit 1024 --speed-time 60)
 
+# GETs $1, following redirects, into HTTP_BODY and HTTP_CODE (000 when the
+# server never answered). Returns curl's status. Call it directly, never inside
+# $(...), or the results stay in the subshell.
+http_get() {
+    local response rc
+    response=$(curl -sL "${CURL_META[@]}" -w '\n%{http_code}' "$1"); rc=$?
+    HTTP_CODE="${response##*$'\n'}"
+    HTTP_BODY="${response%$'\n'*}"
+    return "$rc"
+}
+
 # ---------------------------------------------------------------------------
 # Asset patterns (github, gitlab, forgejo)
 # ---------------------------------------------------------------------------

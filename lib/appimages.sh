@@ -60,20 +60,26 @@ render_desktop_file() {
     done < "$(desktop_sidecar "$1")"
 }
 
+# Sets ICON_TESTS to find's tests for an icon named $1, $2, … in any of the
+# extensions, any case; they go inside \( … \).
+icon_tests() {
+    local n e
+    ICON_TESTS=()
+    for n; do
+        for e in png svg xpm ico; do ICON_TESTS+=(-o -iname "$n.$e"); done
+    done
+    ICON_TESTS=("${ICON_TESTS[@]:1}")
+}
+
 icon_exists() {
-    find -L "$1" -maxdepth 1 \
-        \( -iname "$2.png" -o -iname "$2.svg" -o -iname "$2.xpm" -o -iname "$2.ico" \) \
-        -print -quit 2>/dev/null
+    icon_tests "$2"
+    find -L "$1" -maxdepth 1 \( "${ICON_TESTS[@]}" \) -print -quit 2>/dev/null
 }
 
 # Removes the icons in $1 named $2, $3, ... (any of the extensions, any case).
 remove_icons() {
-    local dir="$1" n
-    local -a expr=()
-    for n in "${@:2}"; do
-        expr+=(-o -iname "$n.png" -o -iname "$n.svg" -o -iname "$n.xpm" -o -iname "$n.ico")
-    done
-    find "$dir" -maxdepth 1 \( "${expr[@]:1}" \) -delete
+    icon_tests "${@:2}"
+    find "$1" -maxdepth 1 \( "${ICON_TESTS[@]}" \) -delete
 }
 
 # $1 dir, $2 maxdepth (empty = unlimited), $3 non-empty = pick by version sort
@@ -303,7 +309,7 @@ pick_installed() {
 # files and asks once; -c only lists them. Returns 1 if any app wasn't found
 # or wasn't removed in full.
 remove_items() {
-    local name cfg_file entry icon f answer failed=0 shown
+    local name cfg_file entry icon f failed=0 shown
     local -a files names=()
     local -A plan=()
 
@@ -349,11 +355,9 @@ remove_items() {
             debug "icon $icon kept: another desktop entry names it"
             icon="$name"
         fi
+        icon_tests "$name" "$icon"
         while IFS= read -r -d '' f; do files+=("$f"); done < <(
-            find "$ICONS_DIR" -maxdepth 1 \( \
-                -iname "$name.png" -o -iname "$name.svg" -o -iname "$name.xpm" -o -iname "$name.ico" -o \
-                -iname "$icon.png" -o -iname "$icon.svg" -o -iname "$icon.xpm" -o -iname "$icon.ico" \
-                \) -print0 2>/dev/null)
+            find "$ICONS_DIR" -maxdepth 1 \( "${ICON_TESTS[@]}" \) -print0 2>/dev/null)
         f=$(desktop_sidecar "$name"); [[ -f "$f" ]] && files+=("$f")
         files+=("$cfg_file")
 
@@ -378,8 +382,7 @@ remove_items() {
         done
         f="${names[*]}"
         (( ${#names[@]} > 1 )) && f="${#names[@]} AppImages (${f// /, })"
-        read -r -p "Uninstall $f? [y/N] " answer
-        if [[ "${answer,,}" != y && "${answer,,}" != yes ]]; then
+        if ! ask_yes "Uninstall $f?"; then
             say "nothing uninstalled"
             return "$failed"
         fi

@@ -29,7 +29,7 @@ menu_item_line() {
 }
 
 run_menu() {
-    local m line rc f n kind
+    local m line rc f n kind dir
     local -a avail=() lines=() picks=() choice=() check=() runs=()
     local header="" unavailable=""
 
@@ -37,14 +37,12 @@ run_menu() {
     # the header, since fzf can't grey out a line
     for m in app apw iso; do
         ITEM_TYPE="$m"; item_settings
-        if [[ -z "$DEFAULT_DIR" ]]; then
-            unavailable+=$'\n'"  $ITEM_TITLE: no $DIR_KEY in $(tilde "$SETTINGS_FILE")"
-        elif [[ ! -d "$DEFAULT_DIR" ]]; then
-            unavailable+=$'\n'"  $ITEM_TITLE: $(tilde "$DEFAULT_DIR") not found.${NOT_FOUND_HINT:+ $NOT_FOUND_HINT}"
-        else
-            n=$(find "$DEFAULT_DIR/.update-tools/db" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l)
+        if mode_dir; then
+            n=$(find "$dir/.update-tools/db" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l)
             f=items; (( n == 1 )) && f=item
-            avail+=("$(printf '%s\t%-20s %4d %-5s   %s' "$m" "$ITEM_TITLE" "$n" "$f" "$(tilde "$DEFAULT_DIR")")")
+            avail+=("$(printf '%s\t%-20s %4d %-5s   %s' "$m" "$ITEM_TITLE" "$n" "$f" "$(tilde "$dir")")")
+        else
+            unavailable+=$(mode_dir_reason)
         fi
     done
     if (( ${#avail[@]} == 0 )); then

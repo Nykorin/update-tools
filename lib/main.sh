@@ -59,6 +59,27 @@ item_settings() {
     esac
 }
 
+# Sets dir to the mode's folder (after item_settings): -r's, else the settings
+# file's, without a trailing /. Returns 1 when none is set and 2 when it isn't
+# there; each caller says so in its own words.
+mode_dir() {
+    dir="${ROOT_ARG:-$DEFAULT_DIR}"
+    dir="${dir%/}"
+    [[ -n "$dir" ]] || return 1
+    [[ -d "$dir" ]] || return 2
+}
+
+# Why the mode's folder can't be used, as a line for a list of what isn't
+# available (the menu's and guided make's first step); nothing when it can.
+mode_dir_reason() {
+    local dir
+    mode_dir
+    case $? in
+        1) printf '\n  %s: no %s in %s' "$ITEM_TITLE" "$DIR_KEY" "$(tilde "$SETTINGS_FILE")" ;;
+        2) printf '\n  %s: %s not found.%s' "$ITEM_TITLE" "$(tilde "$dir")" "${NOT_FOUND_HINT:+ $NOT_FOUND_HINT}" ;;
+    esac
+}
+
 # The mode's own code. One source line per module so shellcheck can follow it.
 load_module() {
     case "$ITEM_TYPE" in
@@ -338,18 +359,15 @@ run_mode() {
     item_settings
     load_module || exit 1
 
-    dir="${ROOT_ARG:-$DEFAULT_DIR}"
-    dir="${dir%/}"
-    if [[ -z "$dir" ]]; then
-        [[ "$RUN_TYPE" == "$ITEM_TYPE" ]] || ROOT_HINT=""
-        echo "ERROR: no folder set for $ITEM_TITLE: add $DIR_KEY=DIR to $(tilde "$SETTINGS_FILE").${ROOT_HINT:+ $ROOT_HINT}" >&2
-        exit 1
-    fi
-    if [[ ! -d "$dir" ]]; then
-        [[ "$RUN_TYPE" == "$ITEM_TYPE" ]] || ROOT_HINT=""
-        echo "ERROR: $dir not found.${NOT_FOUND_HINT:+ $NOT_FOUND_HINT}${ROOT_HINT:+ $ROOT_HINT}" >&2
-        exit 1
-    fi
+    mode_dir; rc=$?
+    # -r is advice only for a mode run on its own
+    (( rc )) && [[ "$RUN_TYPE" != "$ITEM_TYPE" ]] && ROOT_HINT=""
+    case $rc in
+        1)  echo "ERROR: no folder set for $ITEM_TITLE: add $DIR_KEY=DIR to $(tilde "$SETTINGS_FILE").${ROOT_HINT:+ $ROOT_HINT}" >&2
+            exit 1 ;;
+        2)  echo "ERROR: $dir not found.${NOT_FOUND_HINT:+ $NOT_FOUND_HINT}${ROOT_HINT:+ $ROOT_HINT}" >&2
+            exit 1 ;;
+    esac
     # the scripts' own folder in the item folder (dot-prefixed: Archipelago
     # skips it in custom_worlds): db/ holds the cfgs, tmp/ the staged downloads
     # and old versions during an install, on the items' own disk

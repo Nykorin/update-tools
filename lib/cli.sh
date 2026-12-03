@@ -255,3 +255,13 @@ set_mode() {
             ;;
     esac
 }
+
+# Asks $1, then [y/N] (or [Y/n] when $2 is y, the answer for Enter). Returns 0
+# for yes, 1 for no, 2 when nothing could be read (end of input).
+ask_yes() {
+    local answer default="${2:-n}" hint="[y/N]"
+    [[ "$default" == y ]] && hint="[Y/n]"
+    read -r -p "$1 $hint " answer || return 2
+    answer="${answer,,}"
+    [[ "${answer:-$default}" == y || "$answer" == yes ]]
+}

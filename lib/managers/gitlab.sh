@@ -8,15 +8,14 @@
 # 429 skips GitLab items only, unlike GitHub's stop: other managers still work.
 GITLAB_RATE_LIMITED=0
 gitlab_releases() {
-    local project="$1" response code
+    local project="$1" code
     if (( GITLAB_RATE_LIMITED )); then
         say "⚠ ${PROGRESS_LABEL:-}: GitLab rate limit reached earlier this run, skipping"
         return 1
     fi
 
-    response=$(curl -sL "${CURL_META[@]}" -w '\n%{http_code}' "https://gitlab.com/api/v4/projects/$(urlencode "$project")/releases")
-    code="${response##*$'\n'}"
-    release_json="${response%$'\n'*}"
+    http_get "https://gitlab.com/api/v4/projects/$(urlencode "$project")/releases"
+    code="$HTTP_CODE" release_json="$HTTP_BODY"
     debug "GitLab $project → HTTP $code"
 
     case "$code" in
