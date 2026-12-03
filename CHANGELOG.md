@@ -30,6 +30,12 @@ Each bullet starts with the file it touches. "both updaters" means `update-appim
 ### Removed
 - **lib/net.sh, lib/managers/common-manager.sh, lib/load.sh:** `net.sh`, which held only the curl timeouts after the managers' split; `CURL_META` and `CURL_DL` are now in `common-manager.sh`, unchanged *(Claude, directed by user)*
 
+### Fixed
+- **tests/test-cli.sh:** `test_help` checked `-h make` for "update-tools make", which the overview prints too, so it passed even when `-h make` showed the overview; it now checks for text only make's help has *(Claude)*
+- **tests/test-isos.sh:** `test_iso_needs_a_checksum` checks the exact `⚠ NAME: an ISO cfg needs checksum, skipping`, not any line with "checksum" in it *(Claude)*
+- **tests/test-managers.sh:** A comment in `test_github_prereleases` spoke of a draft that isn't there *(Claude)*
+- **tests/bin/curl, tests/test-managers.sh:** The curl stub read stdin for every GitHub or GitLab request, to swallow the token; without a token that was the test's own terminal, so a pty test with a GitHub cfg would hang until its 30 s timeout. It reads stdin only when the token is passed there (`-H @-`); `test_github_on_a_terminal` covers it *(Claude)*
+
 ## [2026-11-24]
 
 ### Added

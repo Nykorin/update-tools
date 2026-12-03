@@ -6,12 +6,16 @@
 # 404. Every other URL (file://, the local web server) goes to the real curl.
 set -uo pipefail
 
-args=("$@") url="" headers_file="" if_none_match="" write_out=0
+args=("$@") url="" headers_file="" if_none_match="" write_out=0 token_on_stdin=0
 while (( $# )); do
     case "$1" in
         -D) headers_file="$2"; shift ;;
         -w) write_out=1; shift ;;
-        -H) [[ "$2" == If-None-Match:* ]] && if_none_match="${2#If-None-Match: }"; shift ;;
+        -H) case "$2" in
+                If-None-Match:*) if_none_match="${2#If-None-Match: }" ;;
+                @-) token_on_stdin=1 ;;
+            esac
+            shift ;;
         https://api.github.com/*|https://gitlab.com/*) url="$1" ;;
     esac
     shift
@@ -22,8 +26,9 @@ if [[ -z "$url" ]]; then
     exec "$REAL_CURL" "${args[@]}"
 fi
 
-# the token arrives on stdin (-H @-); it's never stored
-cat > /dev/null
+# the token arrives on stdin (-H @-); it's never stored. Without one, stdin
+# may be the test's terminal, which must not be read.
+(( token_on_stdin )) && cat > /dev/null
 printf '%s\n' "$url" >> "$STUB/requests.log"
 
 code=404 body_file="" etag="" next=""

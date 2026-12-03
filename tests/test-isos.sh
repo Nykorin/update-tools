@@ -95,8 +95,7 @@ test_iso_needs_a_checksum() {
     fake_iso "$SRC/Test.iso" "x"
     cfg "$ISO_DB/nosum.json" "{\"folder\": \"T\", \"manager\": \"static\", \"url\": \"file://$SRC/Test.iso\"}"
     ut -m iso
-    assert_out "nosum"
-    assert_out "checksum"
+    assert_out "⚠ nosum: an ISO cfg needs checksum, skipping"
     refute_file "$ISO/T/Test.iso"
 }
 

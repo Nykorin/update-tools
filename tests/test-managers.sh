@@ -17,7 +17,7 @@ test_github_prereleases() {
                $(gh_release v2.0 false "Tool-2.0.AppImage=file:///x/s"),
                $(gh_release v1.0 false "Other.AppImage=file:///x/o")]"
     github_releases o/tool "$releases"
-    # a draft is never taken
+    # only a pre-release: auto takes it, false finds nothing
     github_releases o/only-pre "[$(gh_release v9 true "Tool-9.AppImage=file:///x/p")]"
     gh_app_cfg auto o/tool
     gh_app_cfg stable o/tool ', "allow_prereleases": "false"'
@@ -119,6 +119,17 @@ test_github_regex_whole_name() {
     cfg "$APP_DB/soh.json" '{"manager": "github", "repo": "o/soh", "repo_regex": "SoH-.*(\\.appimage|-Linux\\.zip)"}'
     ut -m app -c -d
     assert_out "  · soh: download URL: file:///x/zip"
+}
+
+# Prompts and pty tests inherit a terminal on stdin: a GitHub request must not
+# wait on it (the curl stub reads stdin only when the token is passed there).
+test_github_on_a_terminal() {
+    need python3
+    github_releases o/tool "[$(gh_release v1.0 false Tool-1.0.AppImage)]"
+    gh_app_cfg tool o/tool
+    ut_pty '[]' -m app -c
+    assert_rc 0
+    assert_out "tool ⬆ update available: v1.0"
 }
 
 # --- gitlab -----------------------------------------------------------------

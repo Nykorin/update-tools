@@ -20,7 +20,8 @@ test_help() {
     assert_out "Usage:"
     ut -h make
     assert_rc 0
-    assert_out "update-tools make"
+    # make's own help, not the overview (which names make too)
+    assert_out "Write a cfg for a new AppImage"
     ut -h all
     assert_rc 0
     ut -h nosuchtopic
