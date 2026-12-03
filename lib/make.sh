@@ -16,18 +16,27 @@ make_usage() {
     cat <<EOF
 Usage: $MAKE_CMD -m TYPE [OPTIONS] LINK [NAME]
        $MAKE_CMD -m TYPE -u LINK [OPTIONS] [NAME]
+       $MAKE_CMD [-m TYPE]          (guided, on a terminal with fzf)
 Write a cfg for a new AppImage, Archipelago world or ISO, read from LINK. The
-next update-tools run installs it.
+next update-tools run installs it. Without LINK, on a terminal with fzf, it
+asks for each part instead (the kind too, unless -m gives it), lets you pick a
+release's file and an ISO's folder, and shows the cfg before writing it.
 
-LINK: a GitHub or GitLab project, or one of its release assets (to choose
-      between several); any other URL is a fixed download (static).
+LINK: a GitHub, GitLab or Forgejo/Gitea project (Codeberg and self-hosted
+      ones), or one of its release assets (to choose between several); any
+      other URL is a fixed download (static).
 NAME: the cfg's name (default: from the repo or the file name).
 
 Options:
   -m, --mode TYPE   app (appimages), apw (apworlds) or iso (isos); required
+                    with LINK
   -u, --url LINK    the link, instead of as the first argument
-  -l, --latest      the latest stable release (the default; GitHub)
-  -p, --prerelease  the newest release, pre-releases included (GitHub)
+  -l, --latest      the latest stable release (the default; GitHub, Forgejo)
+  -p, --prerelease  the newest release, pre-releases included (GitHub,
+                    Forgejo)
+  -o, --overwrite   replace NAME's cfg if there is one (a new link for it),
+                    keeping its own keys (install_name, icon_name, folder …)
+                    and what is installed
   -r, --root DIR    the item folder (default: the mode's, as in update-tools)
   -d, --debug       explain each decision (or DEBUG=1)
   -h, --help        show this help
@@ -109,6 +118,10 @@ choose_asset() {
         exit 1
     fi
     names=("${keep[@]}")
+    if (( ${#names[@]} > 1 )) && (( MAKE_TUI )); then
+        make_tui_asset "${names[@]}"
+        return 0
+    fi
     if (( ${#names[@]} > 1 )); then
         printf '%s: release %s has several assets; pass the link of the one you want:\n' "$MAKE_CMD" "$tag" >&2
         printf '  %s\n' "${names[@]}" >&2
@@ -165,58 +178,13 @@ asset_pattern() {
     exit 1
 }
 
-from_github() {
-    local api_url
-    repo="${link#*github.com/}"
-    IFS=/ read -r owner project _ <<<"$repo"
-    [[ -n "$owner" && -n "$project" ]] || make_die "no owner/repo in $link"
-    repo="$owner/${project%.git}"
-    PROGRESS_LABEL="$repo"
-    api_url="https://api.github.com/repos/${repo}/releases?per_page=100"
-    # the same URL resolve_latest_asset asks for, so its check comes from the cache
-    github_releases "$api_url" || exit 1
-    choose_asset "$release_json" '.assets[].name'
-    manager=github allow_prereleases="$prerelease"
-    asset_pattern '.assets[].name'
-    default_name=$(clean_name "${repo#*/}")
-}
-
-from_gitlab() {
-    local project="${link#*gitlab.com/}"
-    project="${project%%/-/*}"; project="${project%/}"; project="${project%.git}"
-    PROGRESS_LABEL="$project"
-    gitlab_releases "$project" || exit 1
-    # an asset's link ends in /download, so find its name in the list
-    wanted=$(jq -r --arg u "$link" '[.[].assets.links[]? | select(.url == $u or .direct_asset_url == $u) | .name][0] // empty' <<<"$release_json" 2>/dev/null)
-    choose_asset "$release_json" '(.assets.links // [])[].name'
-    manager=gitlab repo_url="https://gitlab.com/$project"
-    asset_pattern '(.assets.links // [])[].name'
-    default_name=$(clean_name "${project##*/}")
-}
-
-from_static() {
-    local given="${link%%\?*}"
-    given="${given##*/}"
-    PROGRESS_LABEL="$given"
-    static_head "$link" || exit 1
-    debug "the link lands on $asset_name"
-    if ! grep -qiE "$(asset_patterns | paste -sd'|')" <<<"$asset_name"; then
-        say "⚠ $asset_name doesn't look like a .$ITEM_EXT file; check that the link is the download itself"
-    fi
-    # a version in the link itself means it never points at a newer release
-    if [[ "$given" =~ [0-9]+\.[0-9]+|[0-9]{6,} ]]; then
-        say "⚠ $given names one release: a static cfg only sees that file change. For newer releases, use a link without the version, or \"manager\": \"dirlist\" with * in place of it"
-    fi
-    manager=static url="$link"
-    default_name=$(clean_name "$asset_name")
-}
-
 # Sets checksum to the first checksum file next to the ISO that lists it, tried
 # through the ISO module's own lookup. Empty when none does. The link's own name
 # covers a redirect (Garuda: latest.iso.sha256); the glob, which needs a
 # server listing, goes last (Fedora's Fedora-KDE-…-CHECKSUM).
 find_checksum() {
-    local c given="${url:-}"
+    # the misses are expected: not in the session log either
+    local c given="${url:-}" RUN_LOG=""
     given="${given%%\?*}"; given="${given##*/}"
     for c in '{iso}.sha256' '{iso}.sha256sum' '{iso}.sha512' '{iso}.sha512sum' \
              '{iso}-CHECKSUM' '{iso}.CHECKSUM' ${given:+"$given.sha256"} \
@@ -234,7 +202,7 @@ find_checksum() {
 make_cfg() {
     local -a args=() pairs=() given_args=("$@")
     local link="" name name_arg default_name cfg owner project tag asset wanted="" other
-    local ROOT_ARG="" type_arg="" prerelease="" given
+    local ROOT_ARG="" type_arg="" prerelease="" given overwrite=0 old_json=""
     while (( $# )); do
         case "$1" in
             -m|--mode)
@@ -259,6 +227,7 @@ make_cfg() {
             --root=*)
                 ROOT_ARG="${1#--root=}"
                 [[ -n "$ROOT_ARG" ]] || make_bad "--root needs a folder" ;;
+            -o|--overwrite) overwrite=1 ;;
             -d|--debug) DEBUG=1 ;;
             -h|--help)  make_usage | paint_text; exit 0 ;;
             -*)         make_bad "unknown option '$1'" ;;
@@ -266,6 +235,13 @@ make_cfg() {
         esac
         shift
     done
+    # no link: the guided version on a terminal with fzf (it asks for the
+    # kind unless -m gave it); otherwise the help, or what's missing
+    if (( ${#args[@]} == 0 )) && [[ -z "$link" ]] && menu_available; then
+        MAKE_TUI=1
+        [[ -n "$type_arg" ]] || make_tui_kind
+        make_tui_link
+    fi
     (( ${#args[@]} )) || [[ -n "$type_arg$link" ]] || { make_usage | paint_text; exit 0; }
     [[ -n "$type_arg" ]] || make_bad "need -m TYPE"
     if [[ -z "$link" ]]; then
@@ -287,31 +263,38 @@ make_cfg() {
 
     ITEM_TYPE="$MODE"
     item_settings
-    dir="${ROOT_ARG:-$DEFAULT_DIR}"; dir="${dir%/}"
-    [[ -n "$dir" ]] || make_die "no folder set for $ITEM_TITLE: add $DIR_KEY=DIR to $(tilde "$SETTINGS_FILE"), or use -r DIR"
-    [[ -d "$dir" ]] || make_die "$dir not found.${NOT_FOUND_HINT:+ $NOT_FOUND_HINT}"
+    mode_dir
+    case $? in
+        1) make_die "no folder set for $ITEM_TITLE: add $DIR_KEY=DIR to $(tilde "$SETTINGS_FILE"), or use -r DIR" ;;
+        2) make_die "$dir not found.${NOT_FOUND_HINT:+ $NOT_FOUND_HINT}" ;;
+    esac
     CFG_DIR="$dir/.update-tools/db"
     require_cmds "$ITEM_TYPE"
-    command -v jq &>/dev/null || make_die "required command not found: jq"
     [[ "$ITEM_TYPE" == iso ]] && load_module
-    GITHUB_HEADERS=$(mktemp)
-    trap 'rm -f "$GITHUB_HEADERS"' EXIT
-    load_github_token
+    start_run
     printf -v checked_at '%(%FT%H:%M)T' "$NOW"
 
     unset "${CFG_KEYS[@]}"
     case "$link" in
-        *://github.com/*|*://www.github.com/*) from_github ;;
-        *://gitlab.com/*)                      from_gitlab ;;
-        *)                                     from_static ;;
+        *://github.com/*|*://www.github.com/*) github_from_link ;;
+        *://gitlab.com/*)                      gitlab_from_link ;;
+        *)  if forgejo_is_project; then forgejo_from_link; else static_from_link; fi ;;
     esac
-    # only GitHub marks pre-releases
-    [[ "$manager" != github && "$prerelease" == true ]] && say "⚠ -p only applies to GitHub releases, ignored"
+    # only GitHub and Forgejo mark pre-releases
+    [[ "$manager" != github && "$manager" != forgejo && "$prerelease" == true ]] && say "⚠ -p only applies to GitHub and Forgejo releases, ignored"
 
-    name="${name_arg:-$default_name}"
+    if (( MAKE_TUI )); then
+        make_tui_name
+    else
+        name="${name_arg:-$default_name}"
+    fi
     [[ -n "$name" && "$name" != */* ]] || make_die "can't make a cfg name from the link; pass NAME"
     cfg="$CFG_DIR/$name.json"
-    [[ -e "$cfg" ]] && make_die "${cfg/#"$HOME"/\~} already exists"
+    if [[ -e "$cfg" ]]; then
+        (( overwrite )) || make_die "$(tilde "$cfg") already exists (-o replaces it)"
+        old_json=$(jq --indent 2 'if type == "object" then . else error("not a JSON object") end' "$cfg" 2>&1) ||
+            make_die "$(tilde "$cfg") can't be read (${old_json##*$'\n'}); fix or remove it first"
+    fi
     PROGRESS_LABEL="$name"
 
     # what update-tools will find, with the cfg as written
@@ -322,15 +305,33 @@ make_cfg() {
     fi
 
     if [[ "$ITEM_TYPE" == iso ]]; then
-        find_checksum
+        # a replaced cfg keeps its folder, and its checksum while that still
+        # lists the new file
+        folder="" checksum=""
+        if [[ -n "$old_json" ]]; then
+            folder=$(jq -r '.folder | strings' <<<"$old_json")
+            checksum=$(jq -r '.checksum | strings' <<<"$old_json")
+            if [[ -n "$checksum" ]] && ! RUN_LOG="" item_prepare_check >/dev/null 2>&1; then
+                debug "the old checksum $checksum doesn't list $asset_name; looking again"
+                checksum=""
+            fi
+        fi
+        [[ -n "$checksum" ]] || find_checksum
+        (( MAKE_TUI )) && make_tui_checksum
+        if [[ -n "$folder" ]]; then
+            debug "keeping the replaced cfg's folder: $folder"
+        elif (( MAKE_TUI )); then
+            make_tui_folder
+        else
+            folder="$name"
+        fi
         [[ -n "$checksum" ]] || say "⚠ $name: no checksum file found next to the ISO; add \"checksum\" by hand (required)"
-        folder="$name"
         pairs+=("folder=$folder")
     fi
     pairs+=("manager=$manager")
     case "$manager" in
         github) pairs+=("repo=$repo") ;;
-        gitlab) pairs+=("repo_url=$repo_url") ;;
+        gitlab|forgejo) pairs+=("repo_url=$repo_url") ;;
         static) pairs+=("url=$url") ;;
     esac
     [[ -n "${repo_filename:-}" ]] && pairs+=("repo_filename=$repo_filename")
@@ -341,7 +342,7 @@ make_cfg() {
     # several worlds may share a repo, so this is only a warning; one file at a
     # time, so a broken cfg can't hide the others
     for other in "$CFG_DIR"/*.json; do
-        [[ -f "$other" ]] || continue
+        [[ -f "$other" && "$other" != "$cfg" ]] || continue
         if jq -e --arg repo "${repo:-}" --arg repo_url "${repo_url:-}" --arg url "${url:-}" \
               '($repo != "" and .repo == $repo) or ($repo_url != "" and .repo_url == $repo_url)
                or ($url != "" and .url == $url)' "$other" &>/dev/null; then
@@ -350,15 +351,52 @@ make_cfg() {
     done
 
     # the link as the comment, then the keys in the order above
-    mkdir -p "$CFG_DIR"
-    local pair
+    local pair json line
     local -a kv=()
     for pair in "${pairs[@]}"; do kv+=("${pair%%=*}" "${pair#*=}"); done
-    jq -n --indent 2 --arg link "$link" '($ARGS.positional) as $a
+    json=$(jq -n --indent 2 --arg link "$link" '($ARGS.positional) as $a
         | {comment: $link} + ([range(0; $a | length; 2) as $i | {($a[$i]): $a[$i + 1]}] | add)' \
-        --args "${kv[@]}" > "$cfg" || make_die "could not write ${cfg/#"$HOME"/\~}"
-    say "✓ wrote ${cfg/#"$HOME"/\~} (${tag:+$tag: }$asset_name):"
-    sed 's/^/    /' "$cfg"
-    [[ "$ITEM_TYPE" == iso ]] && say "  \"folder\": \"$folder\" is a guess: set it to the ISO's folder under ${dir/#"$HOME"/\~}"
+        --args "${kv[@]}") || make_die "could not build the cfg"
+    # Replacing: keep the keys that don't belong to a manager, and what is
+    # installed (current_version too, so the same release isn't fetched
+    # again). The old manager's ETag, digest, size and date go, and so does
+    # last_checked, so the next run checks the new link at once.
+    if [[ -n "$old_json" ]]; then
+        json=$(jq --indent 2 --argjson old "$old_json" '. as $new
+            | $new + ($old | {install_name, icon_name, apworld_filename, checksum_save}
+                           | with_entries(select(.value != null)))
+            | (($old.state // {}) | if type == "object" then {installed_file, current_version, iso_hash, checksum_file}
+                                    | with_entries(select(.value != null)) else {} end) as $st
+            | if ($st | length) > 0 then . + {state: $st} else . end' <<<"$json") ||
+            make_die "could not build the cfg"
+    fi
+    if (( MAKE_TUI )); then
+        # the question before writing, so not in the session log
+        [[ -n "$old_json" ]] && printf '%s\n    %s\n' "Replacing $(tilde "$cfg"):" "${old_json//$'\n'/$'\n'    }"
+        printf '%s\n    %s\n' "${old_json:+With: }$(tilde "$cfg") (${tag:+$tag: }$asset_name):" "${json//$'\n'/$'\n'    }"
+        ask_yes "Write it?" y || make_tui_quit
+    fi
+    mkdir -p "$CFG_DIR"
+    # the old cfg goes to the session log, the only copy of it kept
+    if [[ -n "$old_json" ]] && (( ! MAKE_TUI )); then
+        say "  $(tilde "$cfg") was:"
+        while IFS= read -r line; do say "    $line"; done <<<"$old_json"
+    elif [[ -n "$old_json" ]]; then
+        while IFS= read -r line; do run_log "    $line"; done <<<"$old_json"
+    fi
+    # through a temp file, so a failed write can't leave half a cfg
+    if ! { printf '%s\n' "$json" > "$CFG_DIR/.$name.json.tmp" && mv -f "$CFG_DIR/.$name.json.tmp" "$cfg"; }; then
+        rm -f "$CFG_DIR/.$name.json.tmp"
+        make_die "could not write $(tilde "$cfg")"
+    fi
+    local done_verb=wrote
+    [[ -n "$old_json" ]] && done_verb=replaced
+    if (( MAKE_TUI )); then
+        say "✓ $done_verb $(tilde "$cfg")"
+    else
+        say "✓ $done_verb $(tilde "$cfg") (${tag:+$tag: }$asset_name):"
+        sed 's/^/    /' "$cfg"
+        [[ "$ITEM_TYPE" == iso && -z "$old_json" ]] && say "  \"folder\": \"$folder\" is a guess: set it to the ISO's folder under $(tilde "$dir")"
+    fi
     say "  $ITEM_CMD -c shows the install; a run without -c does it"
 }

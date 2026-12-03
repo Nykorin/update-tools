@@ -1,6 +1,34 @@
 # shellcheck shell=bash disable=SC2154
-# log.sh: debug lines and -d timings. Loaded by load.sh.
+# log.sh: the session log (start_log, run_log), debug lines and -d timings.
+# Loaded by load.sh.
 # SC2154: cfg keys and per-item variables are assigned outside this file.
+
+# The session log, one per run: RUN_LOG, in the cache folder, named by the
+# start time; it begins with the date and the arguments, and gets every
+# permanent line (run_log). Only the newest LOGS_KEPT stay. Without a writable
+# cache folder the run goes on without one.
+LOGS_KEPT=10
+start_log() {
+    local dir="${XDG_CACHE_HOME:-$HOME/.cache}/update-tools" stamp
+    local -a logs
+    printf -v stamp '%(%F_%H-%M-%S)T' "$NOW"
+    if ! { mkdir -p "$dir" && : > "$dir/session-$stamp.log"; } 2>/dev/null; then
+        echo "${0##*/}: can't write a session log in $(tilde "$dir"), going on without one" >&2
+        return 0
+    fi
+    RUN_LOG="$dir/session-$stamp.log"
+    printf -v stamp '%(%F %H:%M:%S)T' "$NOW"
+    run_log "update-tools${*:+ $*}, $stamp"
+    logs=("$dir"/session-*.log)
+    (( ${#logs[@]} > LOGS_KEPT )) && rm -f "${logs[@]:0:${#logs[@]}-LOGS_KEPT}"
+    return 0
+}
+
+# Copies a permanent line, plain, to the session log (RUN_LOG, start_log).
+run_log() {
+    [[ -n "${RUN_LOG:-}" ]] && printf '%s\n' "$*" >> "$RUN_LOG"
+    return 0
+}
 
 case "${DEBUG:-0}" in 0|"") DEBUG=0 ;; *) DEBUG=1 ;; esac
 
