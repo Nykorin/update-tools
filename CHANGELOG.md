@@ -13,6 +13,9 @@ Each bullet starts with the file it touches. "both updaters" means `update-appim
 - **lib/make.sh:** `update-tools make -o`/`--overwrite` replaces an existing cfg, for an item whose source moved. The new cfg comes from the link; it keeps the old one's `install_name`, `icon_name`, `apworld_filename`, `checksum_save`, an ISO's `folder` and its `checksum` while that still lists the new file, and the state's `installed_file`, `current_version`, `iso_hash` and `checksum_file`, so the installed release isn't downloaded again. The old manager's ETag, digest, size and date, and `last_checked`, are dropped. The old cfg is printed (and so kept in the session log), and the new one is written through a temp file. The guided version asks `Replace it? [y/N]` for a name that's taken. Not in the Windows port *(Claude, directed by user)*
 - **lib/make.sh:** `make` recognizes a Forgejo or Gitea project, or a release file's link under one, by asking the host's API about OWNER/REPO, and writes a `forgejo` cfg; other links stay static downloads *(Claude, directed by user)*
 
+### Changed
+- **lib/managers/, lib/managers.sh, lib/net.sh, lib/load.sh:** Each manager has its own file in `lib/managers/` (`github.sh`, `gitlab.sh`, `forgejo.sh`, `static.sh`, `dirlist.sh`, `dateprobe.sh`, `jsonfeed.sh`) with its lookup as `NAME_resolve`, its own requests and helpers (the GitHub, GitLab and Forgejo requests, the token and the rate tracking leave `net.sh`, which keeps the curl timeouts), and `NAME_up_to_date` for github and static. `common-manager.sh` holds what they share: `resolve_latest_asset`, which now calls the cfg's manager by name, `is_up_to_date`, `shown_version` and the asset patterns. `managers.sh` is gone. No change in behaviour: check runs with the old and new code on copies of every AppImage and ISO cfg and 20 worlds, plus a forgejo, a jsonfeed and a GitHub 304, print the same lines *(Claude, directed by user)*
+
 ## [2026-11-24]
 
 ### Added

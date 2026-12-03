@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# load.sh: loads every shared library, in order; main.sh loads the mode's own
+# load.sh: loads every shared library, in order (the managers from
+# lib/managers/, common-manager.sh first); main.sh loads the mode's own
 # module (appimages.sh, apworlds.sh, isos.sh) later. All of them are required: a
 # missing one stops update-tools with bash's "No such file" error. LIB_DIR
 # follows symlinks, so update-tools can be linked on its own.
@@ -17,8 +18,22 @@ source "$LIB_DIR/net.sh" || exit 1
 source "$LIB_DIR/cfg.sh" || exit 1
 # shellcheck source=lib/files.sh
 source "$LIB_DIR/files.sh" || exit 1
-# shellcheck source=lib/managers.sh
-source "$LIB_DIR/managers.sh" || exit 1
+# shellcheck source=lib/managers/common-manager.sh
+source "$LIB_DIR/managers/common-manager.sh" || exit 1
+# shellcheck source=lib/managers/github.sh
+source "$LIB_DIR/managers/github.sh" || exit 1
+# shellcheck source=lib/managers/gitlab.sh
+source "$LIB_DIR/managers/gitlab.sh" || exit 1
+# shellcheck source=lib/managers/forgejo.sh
+source "$LIB_DIR/managers/forgejo.sh" || exit 1
+# shellcheck source=lib/managers/static.sh
+source "$LIB_DIR/managers/static.sh" || exit 1
+# shellcheck source=lib/managers/dirlist.sh
+source "$LIB_DIR/managers/dirlist.sh" || exit 1
+# shellcheck source=lib/managers/dateprobe.sh
+source "$LIB_DIR/managers/dateprobe.sh" || exit 1
+# shellcheck source=lib/managers/jsonfeed.sh
+source "$LIB_DIR/managers/jsonfeed.sh" || exit 1
 # shellcheck source=lib/run.sh
 source "$LIB_DIR/run.sh" || exit 1
 # shellcheck source=lib/main.sh
